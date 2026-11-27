@@ -950,8 +950,9 @@ impl BigFloat {
     }
 
     fn logic_status<F: Fn(u64, u64) -> u64>(&self, rhs: &Self, op: F) -> (Self, Status) {
-        if self.is_nan() || rhs.is_nan() || self.is_infinite() || rhs.is_infinite() {
-            return (Self::zero(Sign::Positive), Status::INVALID_OP);
+        // libbf requires integer operands.
+        if !self.is_finite() || !rhs.is_finite() {
+            return (Self::nan(), Status::INVALID_OP);
         }
         (bf_logic_op_direct(self, rhs, op), Status::empty())
     }
@@ -980,8 +981,12 @@ impl BigFloat {
     }
 
     /// Normalizes the internal representation and then rounds to `format`.
-    /// Corresponds to `bf_normalize_and_round` in libbf.
+    /// Corresponds to `bf_normalize_and_round` in libbf, which requires a
+    /// finite value; NaN and infinities are returned unchanged.
     pub fn normalize_and_round(mut self, format: BigFormat) -> (Self, Status) {
+        if !self.is_finite() {
+            return (self, Status::empty());
+        }
         let status = self.normalize_and_round_mut(format);
         (self, status)
     }

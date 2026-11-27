@@ -367,3 +367,28 @@ fn constructors_give_canonical_limbs() {
     assert_eq!(BigFloat::from(u128::MAX).limbs(), &[u64::MAX, u64::MAX]);
     assert_eq!(BigFloat::from_f64(1.0).limbs(), &[1 << 63]);
 }
+
+#[test]
+fn normalize_and_round_keeps_special_values() {
+    let fmt = libbeef::BigFormat::BINARY64;
+    assert!(BigFloat::nan().normalize_and_round(fmt).0.is_nan());
+    let (inf, st) = BigFloat::infinity(Sign::Negative).normalize_and_round(fmt);
+    assert!(inf.is_infinite() && inf.sign() == Sign::Negative && st.is_empty());
+    let (z, _) = BigFloat::zero(Sign::Negative).normalize_and_round(fmt);
+    assert!(z.is_zero() && z.sign() == Sign::Negative);
+}
+
+#[test]
+fn logic_ops_on_non_finite_values_are_invalid() {
+    let five = BigFloat::from_i64(5);
+    for x in [BigFloat::nan(), BigFloat::infinity(Sign::Positive)] {
+        for (r, st) in [
+            x.logic_and_status(&five),
+            five.logic_or_status(&x),
+            x.logic_xor_status(&x),
+        ] {
+            assert!(r.is_nan());
+            assert_eq!(st, libbeef::Status::INVALID_OP);
+        }
+    }
+}
