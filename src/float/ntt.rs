@@ -218,13 +218,13 @@ impl BFNTTState {
         }
         let n2 = 1_usize << (k - 1);
         let m = NTT_MODS[m_idx];
-        let mut tab = vec![0_u64; n2 * 2];
+        let mut tab = Vec::with_capacity(n2 * 2);
         let mut c = 1_u64;
         let c_mul = self.ntt_proot_pow[m_idx][inverse][k];
         let c_mul_inv = self.ntt_proot_pow_inv[m_idx][inverse][k];
-        for i in 0..n2 {
-            tab[2 * i] = int_to_ntt_limb(c, m);
-            tab[2 * i + 1] = init_mul_mod_fast2(c, m);
+        for _ in 0..n2 {
+            tab.push(int_to_ntt_limb(c, m));
+            tab.push(init_mul_mod_fast2(c, m));
             c = mul_mod_fast2(c, c_mul, m, c_mul_inv);
         }
         self.ntt_trig[m_idx][inverse][k] = Some(tab);
@@ -411,9 +411,6 @@ fn limb_to_ntt(
     first_m_idx: usize,
     nb_mods: usize,
 ) {
-    for v in tabr.iter_mut() {
-        *v = 0;
-    }
     let shift = dpl & (LIMB_BITS as i32 - 1);
     let base_mask1: u64 = if shift == 0 {
         u64::MAX
@@ -421,6 +418,11 @@ fn limb_to_ntt(
         (1_u64 << shift) - 1
     };
     let n = (fft_len as i64).min((a_len as i64 * LIMB_BITS as i64 + dpl as i64 - 1) / dpl as i64);
+    // libbf clears the whole buffer first; only the part that is not written
+    // below needs it.
+    for j in 0..nb_mods {
+        tabr[j * fft_len + n as usize..(j + 1) * fft_len].fill(0);
+    }
     for i in 0..n as usize {
         let a0 = get_bits(taba, i as i64 * dpl as i64);
         let (a, a0_low) = if dpl <= LIMB_BITS as i32 {
@@ -742,9 +744,12 @@ pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: MulOperand, b: Option<MulOpera
         // As `fft_mul` without flags: free the result first and allocate it
         // once the transforms are done.
         *out = Vec::new();
-        let (buf1, dpl, nb_mods, fft_len_log2) = with_ntt_state(|s| fft_mul_ntt(s, a, b));
-        out.resize(len, 0);
-        with_ntt_state(|s| ntt_to_limb(s, out, len, &buf1, fft_len_log2, dpl, nb_mods));
+        with_ntt_state(|s| {
+            let (buf1, dpl, nb_mods, fft_len_log2) = fft_mul_ntt(s, a, b);
+            // A zeroed allocation, as `ntt_to_limb` clears it anyway.
+            *out = vec![0; len];
+            ntt_to_limb(s, out, len, &buf1, fft_len_log2, dpl, nb_mods);
+        });
     } else {
         out.clear();
         out.resize(len, 0);
