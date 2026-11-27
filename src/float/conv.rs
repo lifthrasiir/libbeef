@@ -122,10 +122,13 @@ fn bf_integer_from_radix_rec(
     if pow_tab[level as usize].is_zero() && pow_tab[level as usize].limbs().is_empty() {
         pow_tab[level as usize] = bf_pow_ui_ui(radixl, n2, BF_PREC_INF, Rounding::TowardZero).0;
     }
-    let b = pow_tab[level as usize].clone();
+    // The recursive calls only use the deeper levels, so this level can be
+    // taken out (and put back) instead of being copied.
+    let b = core::mem::take(&mut pow_tab[level as usize]);
 
     let r = bf_integer_from_radix_rec(&tab[n2 as usize..], n1, level + 1, n0, radixl, pow_tab);
     let r = r.mul(&b, inf);
+    pow_tab[level as usize] = b;
 
     let t = bf_integer_from_radix_rec(tab, n2, level + 1, n0, radixl, pow_tab);
     r.add(&t, inf)
@@ -196,7 +199,7 @@ fn bf_integer_to_radix_rec(
         pow_tab[level as usize] = (b, b_inv);
     }
 
-    let (ref b, ref b_inv) = pow_tab[level as usize].clone();
+    let (b, b_inv) = &pow_tab[level as usize];
 
     let q_prec = n1 * radixl_bits as u64;
     let mut q = a.mul(
