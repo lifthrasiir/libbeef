@@ -46,9 +46,9 @@ fn mp_shr(tab_r: &mut [u64], tab: &[u64], n: usize, shift: u32, high: u64) -> u6
 
 /// `tabr[..n]` = `taba[..n]` * `b` + `l`; returns the high limb.
 fn mp_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64, mut l: u64) -> u64 {
-    for i in 0..n {
-        let t = u128::from(taba[i]) * u128::from(b) + u128::from(l);
-        tabr[i] = t as u64;
+    for (r, &a) in tabr[..n].iter_mut().zip(&taba[..n]) {
+        let t = u128::from(a) * u128::from(b) + u128::from(l);
+        *r = t as u64;
         l = (t >> 64) as u64;
     }
     l
@@ -65,9 +65,9 @@ pub(crate) fn mp_mul_basecase(result: &mut [u64], op1: &[u64], op2: &[u64]) {
 
 fn mp_add_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     let mut l = 0_u64;
-    for i in 0..n {
-        let t = u128::from(taba[i]) * u128::from(b) + u128::from(l) + u128::from(tabr[i]);
-        tabr[i] = t as u64;
+    for (r, &a) in tabr[..n].iter_mut().zip(&taba[..n]) {
+        let t = u128::from(a) * u128::from(b) + u128::from(l) + u128::from(*r);
+        *r = t as u64;
         l = (t >> 64) as u64;
     }
     l
@@ -75,13 +75,13 @@ fn mp_add_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
 
 fn mp_sub_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     let mut borrow = 0_u64;
-    for i in 0..n {
-        let product = u128::from(taba[i]) * u128::from(b);
+    for (r, &a) in tabr[..n].iter_mut().zip(&taba[..n]) {
+        let product = u128::from(a) * u128::from(b);
         let prod_lo = product as u64;
         let prod_hi = (product >> 64) as u64;
-        let (sub1, b1) = tabr[i].overflowing_sub(prod_lo);
+        let (sub1, b1) = r.overflowing_sub(prod_lo);
         let (sub2, b2) = sub1.overflowing_sub(borrow);
-        tabr[i] = sub2;
+        *r = sub2;
         borrow = prod_hi + u64::from(b1) + u64::from(b2);
     }
     borrow
@@ -91,13 +91,13 @@ fn mp_sub_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
 /// `mp_sub(tab, tab, op2, …)` calls, which Rust's borrow rules cannot express
 /// through `mp_sub`).
 fn mp_sub_inplace(res: &mut [u64], op2: &[u64], n: usize, mut borrow: u64) -> u64 {
-    for i in 0..n {
-        let a = res[i];
-        let diff = a.wrapping_sub(op2[i]);
+    for (r, &b) in res[..n].iter_mut().zip(&op2[..n]) {
+        let a = *r;
+        let diff = a.wrapping_sub(b);
         let b1 = u64::from(diff > a);
         let diff2 = diff.wrapping_sub(borrow);
         let b2 = u64::from(diff2 > diff);
-        res[i] = diff2;
+        *r = diff2;
         borrow = b1 | b2;
     }
     borrow
@@ -105,13 +105,13 @@ fn mp_sub_inplace(res: &mut [u64], op2: &[u64], n: usize, mut borrow: u64) -> u6
 
 /// In-place variant of `mp_add`: `res[..n] += op2[..n]`.
 fn mp_add_inplace(res: &mut [u64], op2: &[u64], n: usize, mut carry: u64) -> u64 {
-    for i in 0..n {
-        let v = res[i];
-        let s = v.wrapping_add(op2[i]);
+    for (r, &b) in res[..n].iter_mut().zip(&op2[..n]) {
+        let v = *r;
+        let s = v.wrapping_add(b);
         let c1 = u64::from(s < v);
         let s2 = s.wrapping_add(carry);
         carry = u64::from(s2 < carry) | c1;
-        res[i] = s2;
+        *r = s2;
     }
     carry
 }

@@ -2034,15 +2034,68 @@ fn bf_add_internal_into(
         z |= sum;
     }
 
-    r.limbs.clear();
-    r.limbs.resize(r_len_usize, 0);
-    for i in 0..r_len_usize {
-        let v1 = bf_get_limbz(a, a_offset + i as i64);
-        let v2 = bf_get_bits(&b.limbs, b_bit_offset + (i as i64) * 64) ^ sub_mask;
-        let (sum, carry1) = v1.overflowing_add(v2);
+    // `bf_get_bits(b, b_bit_offset + i * 64)` reads two limbs of `b` at a
+    // constant bit shift. The limbs for which every read is in range are
+    // added without bounds checks.
+    let b_base = b_bit_offset >> 6;
+    let b_shift = (b_bit_offset & 63) as u32;
+    let a_limb = |j: i64| {
+        usize::try_from(j)
+            .ok()
+            .and_then(|j| a.limbs.get(j))
+            .copied()
+    };
+    let b_limb = |j: i64| {
+        usize::try_from(j)
+            .ok()
+            .and_then(|j| b.limbs.get(j))
+            .copied()
+    };
+    let b_bits = |i: i64| {
+        let lo = b_limb(b_base + i).unwrap_or(0);
+        if b_shift == 0 {
+            lo
+        } else {
+            (lo >> b_shift) | (b_limb(b_base + i + 1).unwrap_or(0) << (64 - b_shift))
+        }
+    };
+    let mut add = |v1: u64, v2: u64| {
+        let (sum, carry1) = v1.overflowing_add(v2 ^ sub_mask);
         let (sum, carry2) = sum.overflowing_add(carry);
         carry = u64::from(carry1 || carry2);
-        r.limbs[i] = sum;
+        sum
+    };
+    let b_extra = i64::from(b_shift != 0);
+    let lo = (-a_offset).max(-b_base).clamp(0, r_len);
+    let hi = (a.limbs.len() as i64 - a_offset)
+        .min(b.limbs.len() as i64 - b_extra - b_base)
+        .clamp(lo, r_len);
+    r.limbs.clear();
+    r.limbs.reserve(r_len_usize);
+    for i in 0..lo {
+        r.limbs
+            .push(add(a_limb(a_offset + i).unwrap_or(0), b_bits(i)));
+    }
+    let n = (hi - lo) as usize;
+    if n != 0 {
+        let a_mid = &a.limbs[(a_offset + lo) as usize..][..n];
+        let b_mid = &b.limbs[(b_base + lo) as usize..][..n + b_extra as usize];
+        if b_shift == 0 {
+            r.limbs
+                .extend(a_mid.iter().zip(b_mid).map(|(&v1, &v2)| add(v1, v2)));
+        } else {
+            let b_pairs = b_mid.windows(2);
+            r.limbs.extend(
+                a_mid
+                    .iter()
+                    .zip(b_pairs)
+                    .map(|(&v1, w)| add(v1, (w[0] >> b_shift) | (w[1] << (64 - b_shift)))),
+            );
+        }
+    }
+    for i in hi..r_len {
+        r.limbs
+            .push(add(a_limb(a_offset + i).unwrap_or(0), b_bits(i)));
     }
 
     if r_len_usize > 0 {
