@@ -539,8 +539,9 @@ impl BigFloat {
                 None => return (Self::nan(), Status::INVALID_OP),
             };
             // As in libbf, the status of rounding pi is discarded.
-            let (pi, _) = const_pi_get(precision, format, self.sign.is_negative());
-            return (pi.mul_exp2(-1), Status::INEXACT);
+            let (mut pi, _) = const_pi_get(precision, format, self.sign.is_negative());
+            pi.mul_exp2_mut(-1);
+            return (pi, Status::INEXACT);
         }
         if self.is_zero() {
             return (self.clone(), Status::empty());
@@ -552,8 +553,9 @@ impl BigFloat {
         };
 
         if self.cmp_abs(&Self::from_i64(1)) == core::cmp::Ordering::Equal {
-            let (pi, _) = const_pi_get(precision, format, self.sign.is_negative());
-            return (pi.mul_exp2(-2), Status::INEXACT);
+            let (mut pi, _) = const_pi_get(precision, format, self.sign.is_negative());
+            pi.mul_exp2_mut(-2);
+            return (pi, Status::INEXACT);
         }
 
         if self.exp < 0 {
@@ -693,8 +695,9 @@ impl BigFloat {
                 Some(bits) => bits,
                 None => return (Self::nan(), Status::INVALID_OP),
             };
-            let (pi, _) = const_pi_get(precision, format, false);
-            return (pi.mul_exp2(-1), Status::INEXACT);
+            let (mut pi, _) = const_pi_get(precision, format, false);
+            pi.mul_exp2_mut(-1);
+            return (pi, Status::INEXACT);
         }
 
         let precision = match format.precision.finite() {
@@ -1089,12 +1092,13 @@ fn check_exact_power2n(x: &BigFloat, n: i64) -> Option<BigFloat> {
         }
         e >> n
     };
-    let mut t = x.clone();
-    t.exp -= e;
     // Every odd perfect square is 1 modulo 8.
-    if t.get_int64_wrapping().unwrap() & 7 != 1 {
+    let v = super::get_bits(x.limbs(), x.limbs().len() as i64 * 64 - x.exp + e);
+    if v & 7 != 1 {
         return None;
     }
+    let mut t = x.clone();
+    t.exp -= e;
     let one = BigFloat::from_i64(1);
     for _ in 0..n {
         // Every further root of 1 is 1; this also bounds the loop for tiny y.
@@ -1217,13 +1221,25 @@ fn chud_bs(a: i64, b: i64, need_g: bool) -> (BigFloat, BigFloat, BigFloat) {
     } else {
         let c = (a + b) / 2;
         let (p1, q1, g1) = chud_bs(a, c, true);
-        let (p2, q2, _g2) = chud_bs(c, b, need_g);
+        let (p2, q2, g2) = chud_bs(c, b, need_g);
 
+        // Q = Q1 * Q2, G = G1 * G2, P = P1 * Q2 + P2 * G1. As in libbf, every
+        // operand is freed as soon as it is no longer needed, in particular G1
+        // when G is not needed, which matters for the peak memory of the
+        // top-level products.
         let p2g = p2.mul(&g1, inf);
+        drop(p2);
+        let g1 = if need_g { Some(g1) } else { None };
         let mut new_p = p1.mul(&q2, inf);
+        drop(p1);
         new_p.add_assign(&p2g, inf);
+        drop(p2g);
         let new_q = q1.mul(&q2, inf);
-        let new_g = if need_g { g1.mul(&_g2, inf) } else { g1 };
+        drop((q1, q2));
+        let new_g = match g1 {
+            Some(g1) => g1.mul(&g2, inf),
+            None => BigFloat::new(),
+        };
         (new_p, new_q, new_g)
     }
 }
@@ -1388,8 +1404,8 @@ fn sincos_select(
         let mut cancel = 0_i64;
         loop {
             let prec2 = (prec1 as i64 + a.exp + cancel) as u64;
-            let pi = pi_rndf(prec2);
-            let half_pi = pi.mul_exp2(-1);
+            let mut half_pi = pi_rndf(prec2);
+            half_pi.mul_exp2_mut(-1);
             let (q, rem) = a.remquo(&half_pi, fmt_bits(prec2), Rounding::NearestEven);
             if q == 0 || (!rem.is_zero() && (rem.exp + prec2 as i64) >= (prec1 as i64 - 1)) {
                 break (rem, q & 3);
