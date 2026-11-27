@@ -210,7 +210,7 @@ fn bf_integer_to_radix_rec(
             ..BigFormat::INTERNAL
         },
     );
-    q = q.rint(Rounding::TowardZero);
+    q = q.rint_status_owned(Rounding::TowardZero).0;
 
     let mut r = a.sub(&q.mul(b, inf), inf);
 
@@ -371,7 +371,7 @@ pub(crate) fn bf_convert_to_radix(
                 ziv_extra_bits = ziv_extra_bits + ziv_extra_bits / 2;
                 continue;
             }
-            break r.rint(rnd_mode);
+            break r.rint_status_owned(rnd_mode).0;
         };
 
         if is_fixed_exponent {
@@ -961,15 +961,9 @@ fn bf_atof_internal(
     let l = limb_digits.len() as u64;
     expn = expn.saturating_sub((l as i64) * (digits_per_limb as i64) - int_len);
 
-    let t = bf_integer_from_radix(&limb_digits, l, radix);
+    let mut t_signed = bf_integer_from_radix(&limb_digits, l, radix);
     // A zero keeps the sign too (`-0.0`).
-    let t_signed = if t.is_zero() {
-        BigFloat::zero(Sign::from_negative(is_neg))
-    } else if is_neg {
-        t.neg()
-    } else {
-        t
-    };
+    t_signed.sign = Sign::from_negative(is_neg);
 
     if options.return_radix_exponent {
         *pexponent = expn;

@@ -1102,8 +1102,13 @@ impl BigFloat {
     /// Rounds this value to an integer, returning the status flags as well.
     /// Corresponds to `bf_rint` in libbf.
     pub fn rint_status(&self, rounding: Rounding) -> (Self, Status) {
+        self.clone().rint_status_owned(rounding)
+    }
+
+    /// [`rint_status`](Self::rint_status) rounding `self` in place.
+    pub(crate) fn rint_status_owned(mut self, rounding: Rounding) -> (Self, Status) {
         if !self.is_finite() {
-            return (self.clone(), Status::empty());
+            return (self, Status::empty());
         }
         // rint = round to integer = round with radix-point precision 0
         use crate::format::ExpBits;
@@ -1114,9 +1119,8 @@ impl BigFloat {
             exp_bits: ExpBits::Max,
             subnormal: false,
         };
-        let mut r = self.clone();
-        let status = r.round_finite_to_format_mut(format);
-        (r, status)
+        let status = self.round_finite_to_format_mut(format);
+        (self, status)
     }
 
     /// Computes the integer square root and remainder: returns `(root, remainder, status)`
@@ -1152,7 +1156,7 @@ impl BigFloat {
             rounding: Rounding::TowardZero,
             ..BigFormat::INTERNAL
         });
-        let root = root.rint(Rounding::TowardZero);
+        let root = root.rint_status_owned(Rounding::TowardZero).0;
         let root_sq = root.mul(&root, inf);
         let rem = self.sub(&root_sq, inf);
         let status = if rem.is_zero() {
@@ -2439,7 +2443,7 @@ fn bf_tdivremu(a: &BigFloat, b: &BigFloat, inf: BigFormat) -> (BigFloat, BigFloa
         ..inf
     };
     let q = a.div(b, q_fmt);
-    let mut q = q.rint(Rounding::TowardZero);
+    let mut q = q.rint_status_owned(Rounding::TowardZero).0;
     let mut r = a.sub(&q.mul(b, inf), inf);
     // Neither is NaN, and an exact zero from `RNDZ` is already positive.
     q.sign = Sign::Positive;
