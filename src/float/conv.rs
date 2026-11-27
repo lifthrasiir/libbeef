@@ -723,8 +723,7 @@ impl BigFloat {
             rounding,
             style: FormatStyle::Fixed,
             force_exponent: force_exp,
-            add_prefix: false,
-            js_quirks: false,
+            ..ToStringOptions::default()
         })
     }
 }
@@ -1239,7 +1238,9 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
                 let back_format = BigFormat {
                     precision: Precision::Bits(prec),
                     rounding: Rounding::NearestEven,
-                    ..BigFormat::INTERNAL
+                    exp_bits: options.exp_bits,
+                    subnormal: options.subnormal,
+                    radix_point_precision: false,
                 };
                 while n_digits_min < n_digits_max {
                     nd = (n_digits_min + n_digits_max) / 2;

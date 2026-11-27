@@ -63,10 +63,43 @@ fn exp_honours_width_and_sign() {
 fn exp_of_non_finite_values() {
     assert_eq!(format!("{:e}", BigFloat::nan()), "NaN");
     assert_eq!(format!("{:.3E}", BigFloat::nan()), "NaN");
-    assert_eq!(format!("{:e}", BigFloat::from_f64(f64::INFINITY)), "Inf");
+    // As Rust's own floats print them.
+    for x in [f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(format!("{:e}", BigFloat::from_f64(x)), format!("{x:e}"));
+        assert_eq!(format!("{:>6E}", BigFloat::from_f64(x)), format!("{x:>6E}"));
+    }
+}
+
+#[test]
+fn exp_of_typed_floats_uses_their_format() {
+    use libbeef::format::{NearestEven, Subnormal};
+    use libbeef::formats::Binary64;
+    use libbeef::{Float, Format, NoRadixPointPrec};
+    type Binary32 = Format<24, NearestEven, 8, Subnormal, NoRadixPointPrec>;
+    let x = Float::<Binary32>::from_f64(0.1f32 as f64);
+    assert_eq!(format!("{x:e}"), format!("{:e}", 0.1f32));
+    for v in [5e-324, -2.5e-320, f64::MIN_POSITIVE, 0.1, f64::MAX] {
+        assert_eq!(
+            format!("{:e}", Float::<Binary64>::from_f64(v)),
+            format!("{v:e}")
+        );
+    }
+}
+
+#[test]
+fn free_min_honors_the_exponent_range() {
+    use libbeef::format::ExpBits;
+    use libbeef::ftoa::ToStringOptions;
+    let opts = ToStringOptions {
+        exp_bits: ExpBits::Bits(11),
+        subnormal: true,
+        ..ToStringOptions::default()
+    };
+    let x = BigFloat::from_f64(5e-324);
+    assert_eq!(x.to_string_with(opts).unwrap(), "5e-324");
     assert_eq!(
-        format!("{:e}", BigFloat::from_f64(f64::NEG_INFINITY)),
-        "-Inf"
+        x.to_string_with(ToStringOptions::default()).unwrap(),
+        "4.9406564584124654e-324"
     );
 }
 

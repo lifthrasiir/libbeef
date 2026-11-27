@@ -1,4 +1,4 @@
-use crate::format::Rounding;
+use crate::format::{ExpBits, Rounding};
 
 /// The layout used when converting a number to a string.
 ///
@@ -76,6 +76,13 @@ pub struct ToStringOptions {
     /// Follow the conventions of JavaScript (`BF_FTOA_JS_QUIRKS`): infinity is
     /// printed as `Infinity` and the exponent always has a sign.
     pub js_quirks: bool,
+    /// The exponent range of the value's format. Only used by
+    /// [`FormatStyle::FreeMin`] to read the digits back, so that a subnormal
+    /// value gets the shortest digits of its actual precision.
+    pub exp_bits: ExpBits,
+    /// Whether the value's format has subnormals; see
+    /// [`exp_bits`](Self::exp_bits).
+    pub subnormal: bool,
 }
 
 impl Default for ToStringOptions {
@@ -90,6 +97,8 @@ impl Default for ToStringOptions {
             force_exponent: false,
             add_prefix: false,
             js_quirks: false,
+            exp_bits: ExpBits::Max,
+            subnormal: false,
         }
     }
 }

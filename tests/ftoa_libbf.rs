@@ -59,6 +59,7 @@ fn options(radix: u8, prec: u64, r: u8, flags: u32) -> ToStringOptions {
         force_exponent: flags & 0x10_0000 != 0,
         add_prefix: flags & 0x20_0000 != 0,
         js_quirks: flags & 0x40_0000 != 0,
+        ..ToStringOptions::default()
     }
 }
 

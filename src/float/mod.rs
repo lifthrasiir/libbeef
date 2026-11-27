@@ -465,8 +465,7 @@ impl BigFloat {
                 rounding: Rounding::TowardZero,
                 style: FormatStyle::Fractional,
                 force_exponent: false,
-                add_prefix: false,
-                js_quirks: false,
+                ..ToStringOptions::default()
             })
             .expect("valid radix and precision")
     }
@@ -2867,19 +2866,25 @@ impl fmt::UpperHex for BigFloat {
 /// Shared implementation of `{:e}` and `{:E}`.
 ///
 /// Without a precision the shortest decimal representation that reads back as
-/// the same value is printed (at the precision of the value, but at least 53
-/// bits, so that `f64` values print like Rust's own `f64` formatting). With a
-/// precision `p`, the value is rounded to nearest-even and printed with `p`
-/// digits after the decimal point. NaN and infinities are printed as `NaN` and
-/// `Inf`. Width, fill, alignment and the `+` and `0` flags are honoured.
-fn fmt_exp(value: &BigFloat, f: &mut fmt::Formatter<'_>, upper: bool) -> fmt::Result {
+/// the same value in `format` is printed; without a format, at the precision
+/// of the value but at least 53 bits, so that normal `f64` values print like
+/// Rust's own `f64` formatting. With a precision `p`, the value is rounded to
+/// nearest-even and printed with `p` digits after the decimal point. NaN and
+/// infinities are printed as `NaN` and `inf` as Rust does. Width, fill,
+/// alignment and the `+` and `0` flags are honoured.
+fn fmt_exp(
+    value: &BigFloat,
+    f: &mut fmt::Formatter<'_>,
+    upper: bool,
+    format: Option<BigFormat>,
+) -> fmt::Result {
     if !value.is_finite() {
         let s = if value.is_nan() {
             "NaN"
         } else if value.sign.is_negative() {
-            "-Inf"
+            "-inf"
         } else {
-            "Inf"
+            "inf"
         };
         return f.pad(s);
     }
@@ -2897,10 +2902,19 @@ fn fmt_exp(value: &BigFloat, f: &mut fmt::Formatter<'_>, upper: bool) -> fmt::Re
                 .position(|&l| l != 0)
                 .map_or(0, |i| i * 64 + value.limbs[i].trailing_zeros() as usize);
             let bits = (value.limbs.len() * 64 - low_zeros) as u64;
-            ToStringOptions {
-                precision: bits.max(53),
-                force_exponent: true,
-                ..ToStringOptions::default()
+            match format {
+                Some(fmt) if fmt.precision.finite().is_some() => ToStringOptions {
+                    precision: fmt.precision.prec(),
+                    force_exponent: true,
+                    exp_bits: fmt.exp_bits,
+                    subnormal: fmt.subnormal,
+                    ..ToStringOptions::default()
+                },
+                _ => ToStringOptions {
+                    precision: bits.max(53),
+                    force_exponent: true,
+                    ..ToStringOptions::default()
+                },
             }
         }
     };
@@ -2927,14 +2941,14 @@ fn fmt_exp(value: &BigFloat, f: &mut fmt::Formatter<'_>, upper: bool) -> fmt::Re
 /// ```
 impl fmt::LowerExp for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt_exp(self, f, false)
+        fmt_exp(self, f, false, None)
     }
 }
 
 /// Like [`LowerExp`](fmt::LowerExp) but with an upper-case `E`.
 impl fmt::UpperExp for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt_exp(self, f, true)
+        fmt_exp(self, f, true, None)
     }
 }
 
@@ -3420,15 +3434,18 @@ impl<F> fmt::UpperHex for Float<F> {
     }
 }
 
-impl<F> fmt::LowerExp for Float<F> {
+/// Like [`BigFloat`]'s `LowerExp`, but the shortest digits are those that
+/// read back as the same value in the format `F`.
+impl<F: StaticFormat> fmt::LowerExp for Float<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::LowerExp::fmt(&self.value, f)
+        fmt_exp(&self.value, f, false, Some(F::FORMAT))
     }
 }
 
-impl<F> fmt::UpperExp for Float<F> {
+/// Like [`LowerExp`](fmt::LowerExp) but with an upper-case `E`.
+impl<F: StaticFormat> fmt::UpperExp for Float<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::UpperExp::fmt(&self.value, f)
+        fmt_exp(&self.value, f, true, Some(F::FORMAT))
     }
 }
 
