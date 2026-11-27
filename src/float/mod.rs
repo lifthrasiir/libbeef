@@ -811,9 +811,10 @@ impl BigFloat {
 
     /// Rounds this value in place to the given format. Returns the status flags.
     pub fn round_assign(&mut self, format: BigFormat) -> Status {
-        let (result, status) = self.round_status(format);
-        *self = result;
-        status
+        if !self.is_finite() {
+            return Status::empty();
+        }
+        self.round_finite_to_format_mut(format)
     }
 
     /// Multiplies `self` by `rhs`, returning the result and status flags.
