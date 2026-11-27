@@ -438,3 +438,43 @@ fn from_str_follows_rust_float_conventions() {
         BigFloat::from_u64(18 * 36 * 36 + 23 * 36 + 15)
     );
 }
+
+#[test]
+fn parse_decimal_goes_through_bf_atof() {
+    let f = BigFormat::BINARY64;
+    let p = |s: &str| BigFloat::parse_decimal(s, f);
+    assert!(p("1e2000000000").unwrap().is_infinite());
+    assert!(p("-1e-2000000000").unwrap().is_zero());
+    assert!(p("1e99999999999").unwrap().is_infinite());
+    assert_eq!(p("0.1").unwrap(), BigFloat::from_f64(0.1));
+    assert_eq!(p("-0").unwrap().sign(), libbeef::Sign::Negative);
+    assert!(p("1e").is_err() && p("1e+").is_err() && p(" 1").is_err());
+    assert!(p("Infinity").unwrap().is_infinite());
+}
+
+#[test]
+fn parse_integer_radix_follows_from_str_radix() {
+    let n = BigFloat::parse_integer_radix("-zz", 36).unwrap();
+    assert_eq!(n, BigFloat::from_i64(-(35 * 36 + 35)));
+    for s in ["1_000", "1.5", "1e3", "", "-", "0x10", " 1"] {
+        assert!(BigFloat::parse_integer_radix(s, 10).is_err(), "{s:?}");
+    }
+    // Long inputs use the subquadratic bf_integer_from_radix.
+    let s = "9".repeat(200_000);
+    let n = BigFloat::parse_decimal_integer(&s).unwrap();
+    assert_eq!(n.raw_exp(), 664_386);
+}
+
+#[test]
+fn from_str_radix_digits_that_look_like_exponents() {
+    assert_eq!(
+        BigFloat::from_str_radix("1p", 32).unwrap(),
+        BigFloat::from_u64(32 + 25)
+    );
+    assert_eq!(
+        BigFloat::from_str_radix("1e", 16).unwrap(),
+        BigFloat::from_u64(0x1e)
+    );
+    assert!(BigFloat::from_str_radix("1p", 16).is_err());
+    assert!(BigFloat::from_str_radix("1@", 36).is_err());
+}

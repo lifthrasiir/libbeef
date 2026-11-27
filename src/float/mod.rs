@@ -363,127 +363,31 @@ impl BigFloat {
 
     /// Parses a decimal integer string into a [`BigFloat`].
     /// Shorthand for [`parse_integer_radix`](Self::parse_integer_radix) with base 10.
-    /// Corresponds to `bf_atof` in libbf (integer-only mode, radix 10).
     pub fn parse_decimal_integer(input: &str) -> Result<Self, ParseFloatError> {
         Self::parse_integer_radix(input, 10)
     }
 
-    /// Parses a decimal floating-point string (e.g. `"3.14"`, `"-1.5e10"`) and rounds
-    /// the result to the given format.
-    /// Corresponds to `bf_atof` in libbf (radix 10 with fractional/exponent support).
+    /// Parses a decimal floating-point string (e.g. `"3.14"`, `"-1.5e10"`) and
+    /// rounds the result to the given format, following the conventions of
+    /// [`from_str_radix`](Self::from_str_radix).
+    /// Corresponds to `bf_atof` in libbf with radix 10.
     pub fn parse_decimal(input: &str, format: BigFormat) -> Result<Self, ParseFloatError> {
-        let input = input.trim();
-        if input.eq_ignore_ascii_case("nan") {
-            return Ok(Self::nan());
-        }
-        if input.eq_ignore_ascii_case("inf") || input.eq_ignore_ascii_case("+inf") {
-            return Ok(Self::infinity(Sign::Positive));
-        }
-        if input.eq_ignore_ascii_case("-inf") {
-            return Ok(Self::infinity(Sign::Negative));
-        }
-
-        let mut rest = input.as_bytes();
-        let mut sign = Sign::Positive;
-        if let Some((&first, tail)) = rest.split_first() {
-            match first {
-                b'+' => rest = tail,
-                b'-' => {
-                    sign = Sign::Negative;
-                    rest = tail;
-                }
-                _ => {}
-            }
-        }
-
-        let mut coefficient = Vec::new();
-        let mut scale = 0_i32;
-        let mut saw_digit = false;
-        let mut after_point = false;
-        let mut index = 0;
-        while index < rest.len() {
-            match rest[index] {
-                b'0'..=b'9' => {
-                    saw_digit = true;
-                    mul_small_abs(&mut coefficient, 10);
-                    add_small_abs(&mut coefficient, u64::from(rest[index] - b'0'));
-                    if after_point {
-                        scale = scale.checked_add(1).ok_or_else(ParseFloatError::new)?;
-                    }
-                    index += 1;
-                }
-                b'.' if !after_point => {
-                    after_point = true;
-                    index += 1;
-                }
-                b'e' | b'E' => break,
-                _ => return Err(ParseFloatError::new()),
-            }
-        }
-        if !saw_digit {
-            return Err(ParseFloatError::new());
-        }
-
-        if index < rest.len() {
-            index += 1;
-            let exp_str =
-                core::str::from_utf8(&rest[index..]).map_err(|_| ParseFloatError::new())?;
-            let exp = exp_str.parse::<i32>().map_err(|_| ParseFloatError::new())?;
-            scale = scale.checked_sub(exp).ok_or_else(ParseFloatError::new)?;
-        }
-
-        if scale <= 0 {
-            mul_pow10_abs(&mut coefficient, -scale);
-            return Ok(Self::from_abs_int_limbs(coefficient, sign).round(format));
-        }
-
-        let numerator = Self::from_abs_int_limbs(coefficient, sign);
-        let denominator = Self::from_abs_int_limbs(pow10_abs_limbs(scale), Sign::Positive);
-        Ok(numerator.div(&denominator, format))
+        Self::parse_full(input, 10, format)
     }
 
-    /// Parses an integer string in the given radix (2..=36) into a [`BigFloat`].
-    /// Corresponds to `bf_atof` in libbf (integer-only mode).
+    /// Parses an integer string in the given radix (2..=36) into a [`BigFloat`]
+    /// with an optional sign, like `{integer}::from_str_radix`. Corresponds to
+    /// `bf_atof` in libbf with `BF_PREC_INF`.
     pub fn parse_integer_radix(input: &str, radix: u8) -> Result<Self, ParseFloatError> {
-        if !(2..=36).contains(&radix) {
+        let digits = input.strip_prefix(['+', '-']).unwrap_or(input);
+        if digits.is_empty()
+            || !digits
+                .bytes()
+                .all(|c| digit_value(c).is_some_and(|d| d < radix))
+        {
             return Err(ParseFloatError::new());
         }
-        let mut chars = input.as_bytes();
-        let mut sign = Sign::Positive;
-        if let Some((&first, rest)) = chars.split_first() {
-            match first {
-                b'+' => chars = rest,
-                b'-' => {
-                    sign = Sign::Negative;
-                    chars = rest;
-                }
-                _ => {}
-            }
-        }
-        if chars.is_empty() {
-            return Err(ParseFloatError::new());
-        }
-
-        let mut limbs = Vec::new();
-        let mut saw_digit = false;
-        for &ch in chars {
-            if ch == b'_' {
-                continue;
-            }
-            let Some(digit) = digit_value(ch) else {
-                return Err(ParseFloatError::new());
-            };
-            if digit >= radix {
-                return Err(ParseFloatError::new());
-            }
-            saw_digit = true;
-            mul_small_abs(&mut limbs, u64::from(radix));
-            add_small_abs(&mut limbs, u64::from(digit));
-        }
-        if !saw_digit {
-            return Err(ParseFloatError::new());
-        }
-        Ok(Self::from_abs_int_limbs(limbs, sign))
+        Self::parse_full(input, radix, BigFormat::INTERNAL)
     }
 
     /// Converts this value to a decimal integer string, returning `None` if the value
@@ -2886,38 +2790,6 @@ fn mul_small_abs(limbs: &mut Vec<u64>, value: u64) {
     }
     if carry != 0 {
         limbs.push(carry as u64);
-    }
-}
-
-fn pow10_abs_limbs(exp: i32) -> Vec<u64> {
-    debug_assert!(exp >= 0);
-    let mut limbs = alloc::vec![1];
-    mul_pow10_abs(&mut limbs, exp);
-    limbs
-}
-
-fn mul_pow10_abs(limbs: &mut Vec<u64>, exp: i32) {
-    debug_assert!(exp >= 0);
-    if exp == 0 {
-        return;
-    }
-    // For small exponents, single-limb multiply is faster than building a power
-    const SMALL_POW10: [u64; 20] = {
-        let mut table = [0_u64; 20];
-        table[0] = 1;
-        let mut i = 1;
-        while i < 20 {
-            table[i] = table[i - 1] * 10;
-            i += 1;
-        }
-        table
-    };
-
-    let mut remaining = exp;
-    while remaining > 0 {
-        let chunk = remaining.min(19) as usize;
-        mul_small_abs(limbs, SMALL_POW10[chunk]);
-        remaining -= chunk as i32;
     }
 }
 

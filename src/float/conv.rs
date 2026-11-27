@@ -638,6 +638,16 @@ impl BigFloat {
     /// assert_eq!(v.to_f64(libbeef::Rounding::NearestEven), -24.0);
     /// ```
     pub fn from_str_radix(input: &str, radix: u8) -> Result<Self, ParseFloatError> {
+        Self::parse_full(input, radix, BigFormat::INTERNAL)
+    }
+
+    /// Parses the whole of `input` in `radix` (2..=36) with Rust's conventions
+    /// (see [`from_str_radix`](Self::from_str_radix)) and rounds it to `format`.
+    pub(crate) fn parse_full(
+        input: &str,
+        radix: u8,
+        format: BigFormat,
+    ) -> Result<Self, ParseFloatError> {
         if !(2..=36).contains(&radix) {
             return Err(ParseFloatError::new());
         }
@@ -656,7 +666,7 @@ impl BigFloat {
         }
         let options = ParseOptions {
             radix,
-            format: BigFormat::INTERNAL,
+            format,
             allow_hex_prefix: false,
             allow_binary_prefix: false,
             allow_octal_prefix: false,
@@ -664,7 +674,15 @@ impl BigFloat {
             return_radix_exponent: false,
         };
         let (val, consumed) = Self::parse(input, options)?;
-        if consumed != input.len() {
+        // libbf accepts an exponent marker without digits (`1e`), Rust does not.
+        let exponent_without_digits = match input.as_bytes().last() {
+            Some(b'+' | b'-') => true,
+            Some(&c @ (b'e' | b'E')) => radix == 10 && to_digit(c) >= radix,
+            Some(b'@') => radix != 10,
+            Some(&c @ (b'p' | b'P')) => radix.is_power_of_two() && to_digit(c) >= radix,
+            _ => false,
+        };
+        if consumed != input.len() || exponent_without_digits {
             return Err(ParseFloatError::new());
         }
         Ok(val)
