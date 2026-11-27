@@ -619,12 +619,21 @@ impl BigFloat {
 
     /// Sets this value to the given `i64`, reusing the existing allocation.
     pub fn set_i64(&mut self, v: i64) {
-        *self = Self::from_i64(v);
+        self.set_u64(v.unsigned_abs());
+        self.sign = Sign::from_negative(v < 0);
     }
 
     /// Sets this value to the given `u64`, reusing the existing allocation.
     pub fn set_u64(&mut self, v: u64) {
-        *self = Self::from_u64(v);
+        self.sign = Sign::Positive;
+        self.limbs.clear();
+        if v == 0 {
+            self.exp = Self::new().exp;
+        } else {
+            let shift = v.leading_zeros();
+            self.exp = 64_i64 - i64::from(shift);
+            self.limbs.push(v << shift);
+        }
     }
 
     /// In-place multiplication. Returns the status flags.
