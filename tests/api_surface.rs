@@ -1,5 +1,5 @@
 use libbeef::format::{formats, StaticFormat};
-use libbeef::{BigDecimal, BigFloat, Decimal, Float, FpCategory, Sign};
+use libbeef::{BigDecimal, BigFloat, BigFormat, Decimal, Float, FpCategory, Sign, Status};
 
 #[test]
 fn big_float_special_values_are_classified() {
@@ -546,4 +546,18 @@ fn bf_functions_without_a_type_are_exposed() {
         (BigFloat::from(3 * 7_u128.pow(30)), Status::empty())
     );
     assert_eq!(BigFloat::from_f64(-0.375).get_exp_min(), -3);
+}
+
+#[test]
+fn infinity_divided_by_zero_is_infinite_without_status() {
+    // libbf checks an infinite dividend before a zero divisor.
+    let zero = BigFloat::zero(Sign::Positive);
+    let inf = BigFloat::infinity(Sign::Negative);
+    let (r, st) = inf.div_status(&zero, BigFormat::BINARY64);
+    assert!(r.is_infinite() && r.is_sign_negative());
+    assert_eq!(st, Status::empty());
+    let mut r = BigFloat::new();
+    let st = r.set_div(&inf, &zero, BigFormat::BINARY64);
+    assert!(r.is_infinite() && r.is_sign_negative());
+    assert_eq!(st, Status::empty());
 }

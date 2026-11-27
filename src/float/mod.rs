@@ -697,13 +697,14 @@ impl BigFloat {
                 *self = Self::nan();
                 return Status::INVALID_OP;
             }
-            (_, FpCategory::Zero) => {
-                *self = Self::infinity(sign);
-                return Status::DIVIDE_ZERO;
-            }
+            // As in libbf, an infinite dividend is checked before a zero divisor.
             (FpCategory::Infinite, _) => {
                 *self = Self::infinity(sign);
                 return Status::empty();
+            }
+            (_, FpCategory::Zero) => {
+                *self = Self::infinity(sign);
+                return Status::DIVIDE_ZERO;
             }
             (_, FpCategory::Infinite) | (FpCategory::Zero, _) => {
                 *self = Self::zero(sign);
@@ -882,8 +883,9 @@ impl BigFloat {
             (FpCategory::Zero, FpCategory::Zero) | (FpCategory::Infinite, FpCategory::Infinite) => {
                 return (Self::nan(), Status::INVALID_OP);
             }
-            (_, FpCategory::Zero) => return (Self::infinity(sign), Status::DIVIDE_ZERO),
+            // As in libbf, an infinite dividend is checked before a zero divisor.
             (FpCategory::Infinite, _) => return (Self::infinity(sign), Status::empty()),
+            (_, FpCategory::Zero) => return (Self::infinity(sign), Status::DIVIDE_ZERO),
             (_, FpCategory::Infinite) => return (Self::zero(sign), Status::empty()),
             (FpCategory::Zero, _) => return (Self::zero(sign), Status::empty()),
             _ => {}
