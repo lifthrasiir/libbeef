@@ -1521,11 +1521,15 @@ impl BigFloat {
         let (e_min, e_max) = exp_range_from_format(&format);
 
         let infinite = prec1 == BF_PREC_INF;
-        let prec = if infinite {
-            prec1_i64
-        } else if format.radix_point_precision {
-            prec1_i64.saturating_add(self.exp)
+        let prec = if format.radix_point_precision {
+            if infinite {
+                prec1_i64
+            } else {
+                prec1_i64.saturating_add(self.exp)
+            }
         } else if self.exp < e_min && format.subnormal {
+            // Restrict the precision in case of potentially subnormal result.
+            assert!(!infinite, "subnormal result at infinite precision");
             prec1_i64 - (e_min - self.exp)
         } else {
             prec1_i64

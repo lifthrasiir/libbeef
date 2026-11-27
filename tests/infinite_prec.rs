@@ -83,3 +83,28 @@ fn inexact_square_root_is_invalid() {
     assert!(r.is_nan());
     assert_eq!(st, Status::INVALID_OP);
 }
+
+#[test]
+#[should_panic(expected = "subnormal")]
+fn subnormal_result_at_infinite_precision_panics() {
+    // libbf asserts in `__bf_round`: a subnormal result has no meaning at
+    // infinite precision.
+    let fmt = BigFormat {
+        exp_bits: ExpBits::Bits(11),
+        subnormal: true,
+        ..INF
+    };
+    let _ = f(2f64.powi(-1074)).mul_status(&f(0.5), fmt);
+}
+
+#[test]
+fn normal_result_at_infinite_precision_with_subnormals() {
+    let fmt = BigFormat {
+        exp_bits: ExpBits::Bits(11),
+        subnormal: true,
+        ..INF
+    };
+    let (r, st) = f(3.0).mul_status(&f(0.5), fmt);
+    assert!(st.is_empty());
+    assert_eq!(r.to_f64(Rounding::NearestEven), 1.5);
+}

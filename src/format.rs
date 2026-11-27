@@ -22,6 +22,9 @@ pub struct BigFormat {
     /// The number of exponent bits (controls the exponent range).
     pub exp_bits: ExpBits,
     /// Whether subnormal (denormalized) numbers are supported.
+    ///
+    /// As in libbf, a result below the normal range at
+    /// [`Precision::Infinite`] then makes the operation panic.
     pub subnormal: bool,
     /// When `true`, precision is relative to the radix point rather than the
     /// most significant digit.
