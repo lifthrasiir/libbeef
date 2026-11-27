@@ -211,76 +211,6 @@ fn digit_char(value: u8) -> char {
     }
 }
 
-fn expected_decimal_digit_round(
-    literal: &str,
-    precision: usize,
-    rounding: Rounding,
-) -> (String, bool) {
-    let (is_negative, digits) = literal
-        .strip_prefix('-')
-        .map_or((false, literal), |rest| (true, rest));
-    if precision == 0 || digits.len() <= precision {
-        return (literal.to_string(), false);
-    }
-
-    let kept = &digits[..precision];
-    let discarded = &digits[precision..];
-    let inexact = discarded.as_bytes().iter().any(|&digit| digit != b'0');
-    if !inexact {
-        return (literal.to_string(), false);
-    }
-
-    let increment = match rounding {
-        Rounding::TowardZero | Rounding::Faithful => false,
-        Rounding::TowardPositive => !is_negative,
-        Rounding::TowardNegative => is_negative,
-        Rounding::AwayFromZero => true,
-        Rounding::NearestAway | Rounding::NearestEven => {
-            let bytes = discarded.as_bytes();
-            if bytes[0] > b'5' {
-                true
-            } else if bytes[0] < b'5' {
-                false
-            } else if bytes[1..].iter().any(|&digit| digit != b'0')
-                || rounding == Rounding::NearestAway
-            {
-                true
-            } else {
-                !(kept.as_bytes()[kept.len() - 1] - b'0').is_multiple_of(2)
-            }
-        }
-    };
-
-    let mut rounded = if increment {
-        let mut bytes = kept.as_bytes().to_vec();
-        let mut carried = true;
-        for idx in (0..bytes.len()).rev() {
-            if bytes[idx] == b'9' {
-                bytes[idx] = b'0';
-            } else {
-                bytes[idx] += 1;
-                carried = false;
-                break;
-            }
-        }
-        let mut out = String::new();
-        if carried {
-            out.push('1');
-        }
-        out.push_str(core::str::from_utf8(&bytes).expect("digits"));
-        out
-    } else {
-        kept.to_string()
-    };
-    for _ in 0..(digits.len() - precision) {
-        rounded.push('0');
-    }
-    if is_negative {
-        rounded.insert(0, '-');
-    }
-    (rounded, true)
-}
-
 fn special(idx: usize) -> BigFloat {
     match idx {
         0 => BigFloat::zero(Sign::Positive),
@@ -533,38 +463,6 @@ fn bftest_binary_division_uses_libbf_limb_precision() {
 }
 
 #[test]
-fn bftest_binary_division_honors_decimal_digit_precision() {
-    let p3 = BigFormat {
-        precision: libbeef::Precision::Digits(3),
-        rounding: Rounding::NearestEven,
-        ..BigFormat::BINARY64
-    };
-    let exact = BigFormat {
-        precision: libbeef::Precision::Infinite,
-        ..BigFormat::BINARY64
-    };
-
-    let (one_eighth, status) = BigFloat::from_i64(1).div_status(&BigFloat::from_i64(8), p3);
-    assert!(status.is_empty());
-    assert_eq!(
-        one_eighth,
-        BigFloat::parse_decimal("0.125", exact).expect("parse 1/8")
-    );
-
-    let (one_third, status) = BigFloat::from_i64(1).div_status(&BigFloat::from_i64(3), p3);
-    assert!(status.contains(Status::INEXACT));
-    let expected = BigFloat::parse_decimal(
-        "0.333",
-        BigFormat {
-            precision: libbeef::Precision::Bits(20),
-            ..BigFormat::BINARY64
-        },
-    )
-    .expect("parse rounded 1/3");
-    assert_eq!(one_third, expected);
-}
-
-#[test]
 fn bftest_seeded_float64_fmod_for_several_seeds() {
     let f = BigFormat::BINARY64;
 
@@ -668,32 +566,6 @@ fn bftest_binary_sqrt_uses_libbf_limb_precision() {
         .expect("parse rounded sqrt(2) mantissa");
 
     assert_eq!(mantissa, expected);
-}
-
-#[test]
-fn bftest_binary_sqrt_honors_decimal_digit_precision() {
-    let p3 = BigFormat {
-        precision: libbeef::Precision::Digits(3),
-        rounding: Rounding::NearestEven,
-        ..BigFormat::BINARY64
-    };
-    let expected_format = BigFormat {
-        precision: libbeef::Precision::Bits(20),
-        ..BigFormat::BINARY64
-    };
-
-    let (root, status) = BigFloat::from_i64(2).sqrt_status(p3);
-    assert!(status.contains(Status::INEXACT));
-    let expected = BigFloat::parse_decimal("1.41", expected_format).expect("parse sqrt(2)");
-    assert_eq!(root, expected);
-
-    let exact = BigFormat {
-        precision: libbeef::Precision::Infinite,
-        ..BigFormat::BINARY64
-    };
-    let (root, status) = BigFloat::from_i64(2).sqrt_status(exact);
-    assert!(root.is_nan());
-    assert!(status.contains(Status::INVALID_OP));
 }
 
 #[test]
@@ -943,66 +815,6 @@ fn bftest_seeded_decimal_integer_parse_format_for_several_seeds() {
     for seed in [1234, 1235, 1236, 1237] {
         let mut rng = Mt19937_64::new(seed);
         ops::run_decimal_integer_parse_format(&mut rng, 256, 0);
-    }
-}
-
-#[test]
-fn bftest_seeded_decimal_digit_rounding_for_integer_values() {
-    let directed_cases = [
-        ("12345", 3, Rounding::TowardZero, "12300"),
-        ("12345", 3, Rounding::TowardPositive, "12400"),
-        ("-12345", 3, Rounding::TowardNegative, "-12400"),
-        ("12500", 2, Rounding::NearestEven, "12000"),
-        ("13500", 2, Rounding::NearestEven, "14000"),
-        ("999500", 3, Rounding::NearestEven, "1000000"),
-    ];
-    for (literal, precision, rounding, expected) in directed_cases {
-        let value = BigFloat::parse_integer_radix(literal, 10).expect("parse integer");
-        let (rounded, status) = value.round_status(BigFormat {
-            precision: libbeef::Precision::Digits(precision as u64),
-            rounding,
-            ..BigFormat::BINARY64
-        });
-        assert_eq!(
-            rounded.to_decimal_integer_string().as_deref(),
-            Some(expected)
-        );
-        assert!(status.contains(Status::INEXACT));
-    }
-    for seed in [1234, 1235, 1236, 1237] {
-        let mut rng = Mt19937_64::new(seed);
-        ops::run_decimal_digit_rounding(&mut rng, 256, 0);
-    }
-}
-
-#[test]
-fn bftest_decimal_digit_rounding_for_binary_fractions() {
-    let exact = BigFormat {
-        precision: libbeef::Precision::Infinite,
-        ..BigFormat::BINARY64
-    };
-    for (numerator, shift, precision, rounding, expected) in [
-        (15, 3, 1, Rounding::NearestEven, "2"),
-        (15, 4, 1, Rounding::NearestEven, "0.9"),
-        (1, 6, 2, Rounding::NearestEven, "0.016"),
-        (-3, 5, 1, Rounding::TowardNegative, "-0.1"),
-        (-3, 5, 1, Rounding::TowardZero, "-0.09"),
-    ] {
-        let value = BigFloat::from_i64(numerator).div(&BigFloat::from_i64(1_i64 << shift), exact);
-        let expected_format = BigFormat {
-            precision: libbeef::Precision::Bits(precision * 4 + 8),
-            ..BigFormat::BINARY64
-        };
-        let rounded = value.round(BigFormat {
-            precision: libbeef::Precision::Digits(precision),
-            rounding,
-            ..BigFormat::BINARY64
-        });
-        let expected = BigFloat::parse_decimal(expected, expected_format).expect("parse expected");
-        assert_eq!(
-            rounded, expected,
-            "{numerator}/2^{shift} precision={precision}"
-        );
     }
 }
 

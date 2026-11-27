@@ -117,11 +117,7 @@ fn pi_rndf(prec: u64) -> BigFloat {
 
 /// Bits of precision for `format`, or `None` for infinite precision.
 fn const_precision(format: BigFormat) -> Option<u64> {
-    match format.precision {
-        Precision::Bits(bits) => Some(bits),
-        Precision::Digits(digits) => Some(digits.saturating_mul(4).saturating_add(8).max(2)),
-        Precision::Infinite => None,
-    }
+    format.precision.finite()
 }
 
 fn isqrt(a: u64) -> u64 {
@@ -333,10 +329,9 @@ impl BigFloat {
             return (Self::from_i64(1), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.exp < 0 && (-self.exp) >= (precision as i64 + 2) {
@@ -394,10 +389,9 @@ impl BigFloat {
             return (Self::zero(Sign::Positive), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         ziv_rounding(self, precision, format, log_internal)
@@ -434,10 +428,9 @@ impl BigFloat {
             return (Self::from_i64(1), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.exp < 0 {
@@ -487,10 +480,9 @@ impl BigFloat {
             return (self.clone(), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.exp < 0 {
@@ -541,10 +533,9 @@ impl BigFloat {
             return (self.clone(), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.exp < 0 {
@@ -583,10 +574,9 @@ impl BigFloat {
             return (Self::nan(), Status::empty());
         }
         if self.is_infinite() {
-            let precision = match format.precision {
-                Precision::Bits(bits) => bits,
-                Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-                Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+            let precision = match format.precision.finite() {
+                Some(bits) => bits,
+                None => return (Self::nan(), Status::INVALID_OP),
             };
             // As in libbf, the status of rounding pi is discarded.
             let (pi, _) = const_pi_get(precision, format, self.sign.is_negative());
@@ -596,10 +586,9 @@ impl BigFloat {
             return (self.clone(), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.cmp_abs(&Self::from_i64(1)) == core::cmp::Ordering::Equal {
@@ -643,10 +632,9 @@ impl BigFloat {
     /// Corresponds to `bf_atan2` in libbf. Uses Ziv's rounding technique for
     /// correct rounding.
     pub fn atan2_status(&self, x: &Self, format: BigFormat) -> (Self, Status) {
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.is_nan() || x.is_nan() {
@@ -688,10 +676,9 @@ impl BigFloat {
             return (self.clone(), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.cmp_abs(&Self::from_i64(1)) == core::cmp::Ordering::Greater {
@@ -739,19 +726,17 @@ impl BigFloat {
             return (Self::nan(), Status::INVALID_OP);
         }
         if self.is_zero() {
-            let precision = match format.precision {
-                Precision::Bits(bits) => bits,
-                Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-                Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+            let precision = match format.precision.finite() {
+                Some(bits) => bits,
+                None => return (Self::nan(), Status::INVALID_OP),
             };
             let (pi, _) = const_pi_get(precision, format, false);
             return (pi.mul_exp2(-1), Status::INEXACT);
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => return (Self::nan(), Status::INVALID_OP),
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => return (Self::nan(), Status::INVALID_OP),
         };
 
         if self.cmp_abs(&Self::from_i64(1)) == core::cmp::Ordering::Greater {
@@ -808,10 +793,9 @@ impl BigFloat {
             return self.pow_special_cases(rhs, format);
         }
 
-        let precision = match format.precision {
-            Precision::Bits(bits) => bits,
-            Precision::Digits(digits) => digits.saturating_mul(4).saturating_add(8).max(2),
-            Precision::Infinite => {
+        let precision = match format.precision.finite() {
+            Some(bits) => bits,
+            None => {
                 if rhs.sign.is_negative() {
                     // libbf only accepts infinite precision for `y >= 0`.
                     // Exact negative integer powers are an extension.

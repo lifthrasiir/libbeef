@@ -310,7 +310,7 @@ fn bf_mul_pow_radix(
     let e = expn.unsigned_abs();
     let expn_sign = expn < 0;
 
-    if matches!(format.precision, Precision::Infinite) {
+    if prec == BF_PREC_INF {
         // Infinite precision is only meaningful if the result is known to be
         // exact; a division that is not reports INEXACT.
         let (b, ret) = bf_pow_ui_ui(radix as u64, e, u64::MAX, Rounding::NearestEven);
@@ -990,11 +990,7 @@ fn bf_atof_internal(
         &t_signed,
         radix,
         expn,
-        match options.format.precision {
-            Precision::Bits(b) => b,
-            Precision::Digits(d) => d * 4 + 8,
-            Precision::Infinite => u64::MAX,
-        },
+        options.format.precision.prec(),
         options.format,
     );
 

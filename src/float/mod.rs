@@ -4,7 +4,6 @@ mod ntt;
 mod transc;
 
 use alloc::string::String;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
@@ -755,7 +754,7 @@ impl BigFloat {
             }
             _ => {}
         }
-        if matches!(format.precision, Precision::Infinite) {
+        if format.precision.finite().is_none() {
             let (result, status) = bf_div_exact(a, b, sign, format);
             *self = result;
             return status;
@@ -1255,10 +1254,9 @@ impl BigFloat {
             return (self.clone(), Status::empty());
         }
 
-        let precision = match format.precision {
-            Precision::Bits(p) => p,
-            Precision::Digits(d) => decimal_digits_to_binary_precision(d),
-            Precision::Infinite => return bf_sqrt_exact(self, format),
+        let precision = match format.precision.finite() {
+            Some(p) => p,
+            None => return bf_sqrt_exact(self, format),
         };
 
         bf_sqrt_direct(
@@ -1297,10 +1295,9 @@ impl BigFloat {
             return Status::empty();
         }
 
-        let precision = match format.precision {
-            Precision::Bits(p) => p,
-            Precision::Digits(d) => decimal_digits_to_binary_precision(d),
-            Precision::Infinite => {
+        let precision = match format.precision.finite() {
+            Some(p) => p,
+            None => {
                 let (result, status) = bf_sqrt_exact(a, format);
                 *self = result;
                 return status;
@@ -1609,19 +1606,9 @@ impl BigFloat {
     }
 
     fn round_finite_with_status_mut(&mut self, format: BigFormat, ret: Status) -> Status {
-        let prec1 = match format.precision {
-            // Infinite precision still goes through the range checks (and the
-            // INEXACT flag of faithful rounding), as `BF_PREC_INF` does in libbf.
-            Precision::Infinite => BF_PREC_INF,
-            // Like libbf, which cannot represent precisions beyond `BF_PREC_INF`.
-            Precision::Bits(bits) => bits.min(BF_PREC_INF),
-            Precision::Digits(digits) => {
-                remove_low_zero_limbs(&mut self.limbs);
-                let (r, s) = self.round_to_decimal_digits(digits, format.rounding);
-                *self = r;
-                return s | ret;
-            }
-        };
+        // Infinite precision still goes through the range checks (and the
+        // INEXACT flag of faithful rounding), as `BF_PREC_INF` does in libbf.
+        let prec1 = format.precision.prec();
         let prec1_i64 = prec1 as i64;
 
         let l = self.limbs.len() as i64;
@@ -1690,104 +1677,6 @@ impl BigFloat {
             let result = Self::from_abs_int_limbs_scaled(limbs, sign, e_max - 64 * l as i64);
             (result, Status::OVERFLOW | Status::INEXACT)
         }
-    }
-
-    fn round_to_decimal_digits(&self, digits: u64, rounding: Rounding) -> (Self, Status) {
-        if digits == 0 {
-            return (self.clone(), Status::empty());
-        }
-
-        let Some(decimal) = self.to_exact_decimal_string() else {
-            return (self.clone(), Status::empty());
-        };
-        if decimal == "0" || decimal == "-0" {
-            return (self.clone(), Status::empty());
-        }
-
-        let (is_negative, abs_decimal) = decimal
-            .strip_prefix('-')
-            .map_or((false, decimal.as_str()), |rest| (true, rest));
-        let Some(digits_usize) = usize::try_from(digits).ok() else {
-            return (self.clone(), Status::empty());
-        };
-
-        let point_pos = abs_decimal.find('.').unwrap_or(abs_decimal.len());
-        let mut all_digits = String::with_capacity(abs_decimal.len());
-        for byte in abs_decimal.bytes() {
-            if byte != b'.' {
-                all_digits.push(char::from(byte));
-            }
-        }
-        let first_sig = all_digits
-            .as_bytes()
-            .iter()
-            .position(|&digit| digit != b'0');
-        let Some(first_sig) = first_sig else {
-            return (self.clone(), Status::empty());
-        };
-        let significant_len = all_digits.len() - first_sig;
-        if significant_len <= digits_usize {
-            return (self.clone(), Status::empty());
-        }
-
-        let keep_len = first_sig + digits_usize;
-        let drop_len = all_digits.len() - keep_len;
-        let kept = &all_digits[..keep_len];
-        let discarded = &all_digits[keep_len..];
-        let discarded_nonzero = discarded.as_bytes().iter().any(|&digit| digit != b'0');
-        if !discarded_nonzero {
-            return (self.clone(), Status::empty());
-        }
-
-        let increment = should_increment_decimal_round(kept, discarded, is_negative, rounding);
-        let mut rounded_abs = if increment {
-            increment_decimal_digits(kept)
-        } else {
-            kept.to_string()
-        };
-        for _ in 0..drop_len {
-            rounded_abs.push('0');
-        }
-
-        let scale = all_digits.len().saturating_sub(point_pos);
-        let mut rounded_with_point = if scale == 0 {
-            rounded_abs
-        } else if rounded_abs.len() <= scale {
-            let mut literal = String::with_capacity(scale + 2);
-            literal.push('0');
-            literal.push('.');
-            for _ in 0..(scale - rounded_abs.len()) {
-                literal.push('0');
-            }
-            literal.push_str(&rounded_abs);
-            literal
-        } else {
-            rounded_abs.insert(rounded_abs.len() - scale, '.');
-            rounded_abs
-        };
-
-        let rounded_literal = if is_negative {
-            let mut literal = String::with_capacity(rounded_with_point.len() + 1);
-            literal.push('-');
-            literal.push_str(&rounded_with_point);
-            literal
-        } else {
-            core::mem::take(&mut rounded_with_point)
-        };
-        let rounded = if scale == 0 {
-            Self::parse_integer_radix(&rounded_literal, 10)
-                .expect("internally generated decimal integer")
-        } else {
-            Self::parse_decimal(
-                &rounded_literal,
-                BigFormat {
-                    precision: Precision::Bits(decimal_digits_to_binary_precision(digits)),
-                    ..BigFormat::INTERNAL
-                },
-            )
-            .expect("internally generated decimal literal")
-        };
-        (rounded, Status::INEXACT)
     }
 
     fn normal_to_f64(&self, rounding: Rounding) -> (f64, Status) {
@@ -2150,8 +2039,8 @@ fn bf_add_internal_into(
     let d = a.exp.wrapping_sub(b.exp);
     let tot_len = (a.limbs.len() as i64).max((b.limbs.len() as i64) + d.wrapping_add(63) / 64);
 
-    let r_len = match format.precision {
-        Precision::Bits(prec) if prec < BF_PREC_INF => {
+    let r_len = match format.precision.finite() {
+        Some(prec) => {
             let prec_i64 = prec as i64; // below `BF_PREC_INF`
             let cancelled_bits = if is_sub {
                 if d <= 1 {
@@ -2165,7 +2054,7 @@ fn bf_add_internal_into(
             let precl = (cancelled_bits + prec_i64 + 2 + 63) / 64;
             precl.min(tot_len).max(0)
         }
-        _ => tot_len,
+        None => tot_len,
     };
     let r_len_usize = r_len as usize;
 
@@ -2261,11 +2150,9 @@ fn bf_mul_direct_into(
     let mut b_len = b.limbs.len();
 
     if format.rounding == Rounding::Faithful {
-        if let Precision::Bits(prec) = format.precision {
-            let precl = (prec + 2).div_ceil(64) as usize;
-            a_len = a_len.min(precl);
-            b_len = b_len.min(precl);
-        }
+        let precl = (format.precision.prec() + 2).div_ceil(64) as usize;
+        a_len = a_len.min(precl);
+        b_len = b_len.min(precl);
     }
 
     let a_tab = &a.limbs[a.limbs.len() - a_len..];
@@ -2297,10 +2184,7 @@ fn bf_sqrt_direct_into(
     internal_format: BigFormat,
     round_format: BigFormat,
 ) -> Status {
-    let precision = match internal_format.precision {
-        Precision::Bits(p) => p,
-        _ => unreachable!(),
-    };
+    let precision = internal_format.precision.prec();
     let format = round_format;
 
     // n = number of limbs for the result
@@ -2392,10 +2276,9 @@ fn bf_sqrt_exact(a: &BigFloat, format: BigFormat) -> (BigFloat, Status) {
 }
 
 fn bf_div_direct(a: &BigFloat, b: &BigFloat, sign: Sign, format: BigFormat) -> (BigFloat, Status) {
-    let precision = match format.precision {
-        Precision::Bits(bits) => bits,
-        Precision::Digits(digits) => decimal_digits_to_binary_precision(digits),
-        Precision::Infinite => return bf_div_exact(a, b, sign, format),
+    let precision = match format.precision.finite() {
+        Some(bits) => bits,
+        None => return bf_div_exact(a, b, sign, format),
     };
 
     let mut result = BigFloat::new();
@@ -2413,10 +2296,9 @@ fn bf_div_direct_into(
     sign: Sign,
     format: BigFormat,
 ) -> Status {
-    let precision = match format.precision {
-        Precision::Bits(bits) => bits,
-        Precision::Digits(digits) => decimal_digits_to_binary_precision(digits),
-        Precision::Infinite => unreachable!("handled by set_div"),
+    let precision = match format.precision.finite() {
+        Some(bits) => bits,
+        None => unreachable!("handled by set_div"),
     };
     bf_div_finite_into(r, a, b, sign, format, precision)
 }
@@ -2549,11 +2431,6 @@ fn exp_range_from_format(format: &BigFormat) -> (i64, i64) {
     };
     let e_range = 1_i64 << (bits - 1);
     (-e_range + 3, e_range)
-}
-
-#[inline]
-fn decimal_digits_to_binary_precision(digits: u64) -> u64 {
-    digits.saturating_mul(4).saturating_add(8).max(2)
 }
 
 const SMALL_POW10_TABLE: [u64; 20] = {
@@ -3107,57 +2984,6 @@ fn fmt_decimal_abs_limbs_to_write(
 fn fmt_decimal_abs_limbs(limbs: Vec<u64>, sign: Sign, scale: usize) -> String {
     let mut out = String::new();
     fmt_decimal_abs_limbs_to_write(limbs, sign, scale, &mut out).unwrap();
-    out
-}
-
-fn should_increment_decimal_round(
-    kept: &str,
-    discarded: &str,
-    is_negative: bool,
-    rounding: Rounding,
-) -> bool {
-    match rounding {
-        Rounding::TowardZero | Rounding::Faithful => false,
-        Rounding::TowardPositive => !is_negative,
-        Rounding::TowardNegative => is_negative,
-        Rounding::AwayFromZero => true,
-        Rounding::NearestAway | Rounding::NearestEven => {
-            let bytes = discarded.as_bytes();
-            let first = bytes[0];
-            if first > b'5' {
-                return true;
-            }
-            if first < b'5' {
-                return false;
-            }
-            let above_half = bytes[1..].iter().any(|&digit| digit != b'0');
-            if above_half || matches!(rounding, Rounding::NearestAway) {
-                return true;
-            }
-            kept.as_bytes()
-                .last()
-                .is_some_and(|digit| !(digit - b'0').is_multiple_of(2))
-        }
-    }
-}
-
-fn increment_decimal_digits(digits: &str) -> String {
-    let mut bytes = digits.as_bytes().to_vec();
-    for idx in (0..bytes.len()).rev() {
-        if bytes[idx] != b'9' {
-            bytes[idx] += 1;
-            for digit in &mut bytes[idx + 1..] {
-                *digit = b'0';
-            }
-            return String::from_utf8(bytes).expect("decimal digits are utf8");
-        }
-    }
-
-    let mut out = String::with_capacity(digits.len() + 1);
-    out.push('1');
-    for _ in 0..digits.len() {
-        out.push('0');
-    }
     out
 }
 

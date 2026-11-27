@@ -206,10 +206,11 @@ fn a7_mul_exp2_clamps_and_rounds() {
 }
 
 #[test]
-fn a8_huge_precision_is_infinite() {
+fn a8_bf_prec_inf_is_infinite() {
     let one = val(1, 1 << 63);
     let eps = val(-10, 1 << 63);
-    for bits in [(1_u64 << 62) - 2, 1 << 62, (1 << 62) + 5, 1 << 63, u64::MAX] {
+    // `BF_PREC_MAX` and `BF_PREC_INF`; larger precisions panic (see digit_precision.rs).
+    for bits in [(1_u64 << 62) - 2, (1 << 62) - 1] {
         let f = fmt(Precision::Bits(bits), Rounding::NearestEven, 11, true);
         let r = one.add_status(&eps, f);
         assert_eq!(

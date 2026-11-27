@@ -112,12 +112,42 @@ pub enum Precision {
     /// Fixed precision measured in binary bits.
     ///
     /// libbf supports 2 (`BF_PREC_MIN`) to `2^62 - 2` (`BF_PREC_MAX`) bits;
-    /// larger values are treated as infinite precision.
+    /// `2^62 - 1` (`BF_PREC_INF`) is the same as [`Infinite`](Self::Infinite)
+    /// and larger values make operations panic.
     Bits(u64),
     /// Fixed precision measured in decimal digits (used with `BigDecimal`).
+    ///
+    /// As libbf's `prec` counts digits of the value's own radix, a `BigFloat`
+    /// operation treats `Digits(n)` exactly like [`Bits(n)`](Self::Bits).
     Digits(u64),
     /// Unlimited (infinite) precision—no rounding is performed.
     Infinite,
+}
+
+impl Precision {
+    /// libbf's `prec`: the number of digits of the value's radix (bits for a
+    /// `BigFloat`, whether given as [`Bits`](Self::Bits) or
+    /// [`Digits`](Self::Digits)), or `BF_PREC_INF` for infinite precision.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a precision above `BF_PREC_INF`, which libbf cannot honor
+    /// (it fails with `BF_ST_MEM_ERROR`).
+    pub(crate) fn prec(self) -> u64 {
+        match self {
+            Self::Bits(p) | Self::Digits(p) => {
+                assert!(p <= BF_PREC_INF, "precision {p} exceeds BF_PREC_INF");
+                p
+            }
+            Self::Infinite => BF_PREC_INF,
+        }
+    }
+
+    /// Like [`prec`](Self::prec), but `None` for infinite precision.
+    pub(crate) fn finite(self) -> Option<u64> {
+        let p = self.prec();
+        (p != BF_PREC_INF).then_some(p)
+    }
 }
 
 /// The exponent-width component of a [`BigFormat`].

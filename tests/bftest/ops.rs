@@ -7,9 +7,9 @@ use libbeef::{
 use super::{
     add_limbs, add_scaled_decimal_i64, add_small_test_limbs, align_scaled_decimal_i64,
     assert_correctly_rounded, bf_rrandom, bf_rrandom_int, bf_rrandom_large, cmp_test_limbs,
-    digit_char, expected_decimal_digit_round, mul_limbs, pow10_i64, remainder_euclidean_i64,
-    remainder_floor_i64, remainder_nearest_even_i64, round_i128_to_precision, round_rational_i64,
-    shl_test_limbs, signed_zero_like_dividend, special, special_dec, trim_test_limbs, Mt19937_64,
+    digit_char, mul_limbs, pow10_i64, remainder_euclidean_i64, remainder_floor_i64,
+    remainder_nearest_even_i64, round_i128_to_precision, round_rational_i64, shl_test_limbs,
+    signed_zero_like_dividend, special, special_dec, trim_test_limbs, Mt19937_64,
 };
 
 // ============================================================================
@@ -434,40 +434,6 @@ pub fn run_decimal_integer_parse_format(rng: &mut Mt19937_64, count: usize, _pre
             BigFloat::parse_integer_radix(&value.to_integer_string_radix(10).unwrap(), 10)
                 .expect("reparse integer");
         assert_eq!(reparsed, value);
-    }
-}
-
-pub fn run_decimal_digit_rounding(rng: &mut Mt19937_64, count: usize, _prec: u64) {
-    for _ in 0..count {
-        let input = rng.integer_string(10);
-        let precision = 1 + (rng.next_u64() % 30) as usize;
-        let rounding = match rng.next_u64() % 7 {
-            0 => Rounding::NearestEven,
-            1 => Rounding::TowardZero,
-            2 => Rounding::TowardNegative,
-            3 => Rounding::TowardPositive,
-            4 => Rounding::NearestAway,
-            5 => Rounding::AwayFromZero,
-            _ => Rounding::Faithful,
-        };
-        let (expected, inexact) = expected_decimal_digit_round(&input, precision, rounding);
-        let value = BigFloat::parse_integer_radix(&input, 10).expect("parse integer");
-        let (rounded, status) = value.round_status(BigFormat {
-            precision: libbeef::Precision::Digits(precision as u64),
-            rounding,
-            ..BigFormat::BINARY64
-        });
-
-        assert_eq!(
-            rounded.to_decimal_integer_string().as_deref(),
-            Some(expected.as_str()),
-            "{input} precision={precision} rounding={rounding:?}"
-        );
-        assert_eq!(
-            status.contains(Status::INEXACT),
-            inexact,
-            "{input} precision={precision} rounding={rounding:?}"
-        );
     }
 }
 
@@ -1989,12 +1955,6 @@ pub const SUITE: &[TestSpec] = &[
         precisions: &[0],
         default_count: 256,
         run: run_decimal_integer_parse_format,
-    },
-    TestSpec {
-        name: "dec_digit_round",
-        precisions: &[0],
-        default_count: 256,
-        run: run_decimal_digit_rounding,
     },
     TestSpec {
         name: "dec_scaled_parse",
