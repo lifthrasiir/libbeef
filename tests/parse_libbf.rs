@@ -377,3 +377,18 @@ fn radix_exponent_option_without_exponent_output() {
     assert_eq!(e, 0);
     assert_eq!(v.to_f64(Rounding::NearestEven), 1.2345);
 }
+
+#[test]
+fn power_of_two_radix_needs_mantissa_digits() {
+    // libbf returns NaN without consuming anything (after the sign) when there
+    // is no mantissa digit, before looking at an exponent.
+    assert_eq!(show(16, 53, "p99999999999999999999"), "ERR");
+    assert_eq!(show(16, 53, "@99999999999999999999"), "ERR");
+    assert_eq!(show(16, 53, "-p-99999999999999999999"), "ERR");
+    assert_eq!(show(16, 53, ".p99999999999999999999"), "ERR");
+    assert_eq!(show(2, 53, "p1"), "ERR");
+    assert_eq!(show(16, 53, ".8p1"), "+1:8000000000000000 st=0 n=4");
+    assert_eq!(show(16, 53, "0p99999999999999999999"), "+Inf st=20 n=20");
+    // A '.' needs a digit before or after it.
+    assert_eq!(show(16, 53, "1.p1"), "+2:8000000000000000 st=0 n=4");
+}

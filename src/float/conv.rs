@@ -875,23 +875,12 @@ fn bf_atof_internal(
         0
     };
 
-    let mut saw_leading_zero = false;
     while pos < bytes.len() && bytes[pos] == b'0' {
-        saw_leading_zero = true;
         pos += 1;
     }
 
     if is_power_of_two {
-        return parse_power_of_two(
-            bytes,
-            pos,
-            p_start,
-            radix,
-            radix_bits,
-            is_neg,
-            options,
-            saw_leading_zero,
-        );
+        return parse_power_of_two(bytes, pos, p_start, radix, radix_bits, is_neg, options);
     }
 
     let digits_per_limb = DIGITS_PER_LIMB_TABLE[radix as usize - 2] as usize;
@@ -943,7 +932,7 @@ fn bf_atof_internal(
         limb_digits.push(cur_limb);
     }
 
-    if p == p_start && !saw_leading_zero {
+    if p == p_start {
         return Err(ParseFloatError::new());
     }
 
@@ -1001,12 +990,11 @@ fn bf_atof_internal(
 fn parse_power_of_two(
     bytes: &[u8],
     mut pos: usize,
-    _p_start: usize,
+    p_start: usize,
     radix: u8,
     radix_bits: i32,
     is_neg: bool,
     options: ParseOptions,
-    saw_leading_zero: bool,
 ) -> Result<(BigFloat, Status, usize), ParseFloatError> {
     let mut limbs: Vec<u64> = Vec::new();
     let mut shift = 64_i32;
@@ -1020,7 +1008,10 @@ fn parse_power_of_two(
             break;
         }
         let ch = bytes[pos];
-        if ch == b'.' && !has_decpt {
+        if ch == b'.'
+            && !has_decpt
+            && (pos > p_start || (pos + 1 < bytes.len() && to_digit(bytes[pos + 1]) < radix))
+        {
             has_decpt = true;
             int_len = digit_count;
             pos += 1;
@@ -1054,6 +1045,10 @@ fn parse_power_of_two(
         limbs.push(cur_limb);
     }
 
+    if pos == p_start {
+        return Err(ParseFloatError::new());
+    }
+
     let mut expn = 0_i64;
     let mut is_bin_exp = false;
     if pos < bytes.len() {
@@ -1070,14 +1065,11 @@ fn parse_power_of_two(
 
     if limbs.is_empty() {
         // The exponent has been parsed (and checked) even for a zero.
-        if digit_count > 0 || saw_leading_zero {
-            return Ok((
-                BigFloat::zero(Sign::from_negative(is_neg)),
-                Status::empty(),
-                pos,
-            ));
-        }
-        return Err(ParseFloatError::new());
+        return Ok((
+            BigFloat::zero(Sign::from_negative(is_neg)),
+            Status::empty(),
+            pos,
+        ));
     }
 
     limbs.reverse();
