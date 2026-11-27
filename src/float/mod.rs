@@ -451,17 +451,19 @@ impl BigFloat {
 
     /// Returns `true` for finite integer values (including zeros).
     fn is_integer(&self) -> bool {
-        self.is_zero() || (self.is_finite() && self.low_bit_exp() >= 0)
+        self.is_zero() || (self.is_finite() && self.get_exp_min() >= 0)
     }
 
-    /// The exponent of the lowest set bit of a finite non-zero value.
-    fn low_bit_exp(&self) -> i64 {
-        let i = self
-            .limbs
-            .iter()
-            .position(|&l| l != 0)
-            .expect("non-zero value");
-        self.exp - ((self.limbs.len() - i) as i64) * 64 + i64::from(self.limbs[i].trailing_zeros())
+    /// `bf_get_exp_min`: the exponent of the lowest set bit of a finite
+    /// non-zero value, 0 otherwise.
+    pub(crate) fn get_exp_min(&self) -> i64 {
+        match self.limbs.iter().position(|&l| l != 0) {
+            Some(i) => {
+                let low = (self.limbs.len() - i) as i64 * 64;
+                self.exp - low + i64::from(self.limbs[i].trailing_zeros())
+            }
+            None => 0,
+        }
     }
 
     /// The digits of `|self|` (finite) in `radix` with `frac_digits` digits
@@ -2144,10 +2146,6 @@ fn bf_sqrt_direct_into(
 
     // n = number of limbs for the result
     let n = (2 * (precision + 2)).div_ceil(2 * 64) as usize;
-    if n == 0 {
-        *r = BigFloat::zero(Sign::Positive);
-        return Status::empty();
-    }
 
     // Build a 2n-limb integer from the mantissa (+ 1 extra for remainder high limb).
     // Stack buffer covers up to 256-bit precision (n <= 4, 2n+1 <= 9).
@@ -2735,7 +2733,7 @@ fn fmt_exact_decimal(bf: &BigFloat, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         FpCategory::Nan => return f.pad("NaN"),
         FpCategory::Infinite => "inf".into(),
         FpCategory::Zero => "0".into(),
-        FpCategory::Normal => bf.exact_digits(10, bf.low_bit_exp().min(0).unsigned_abs()),
+        FpCategory::Normal => bf.exact_digits(10, bf.get_exp_min().min(0).unsigned_abs()),
     };
     if bf.sign.is_negative() {
         f.pad(&("-".to_string() + &digits))

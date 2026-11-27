@@ -780,21 +780,6 @@ impl BigFloat {
     pub fn pow_js_quirks(&self, rhs: &Self, format: BigFormat) -> Self {
         self.pow_js_quirks_status(rhs, format).0
     }
-
-    fn get_exp_min(&self) -> i64 {
-        if self.is_zero() || !self.is_finite() || self.limbs.is_empty() {
-            return 0;
-        }
-        let total_bits = (self.limbs.len() as i64) * 64;
-        let mut min_exp = self.exp - total_bits;
-        for (i, &limb) in self.limbs.iter().enumerate() {
-            if limb != 0 {
-                min_exp = self.exp - total_bits + (i as i64) * 64 + limb.trailing_zeros() as i64;
-                break;
-            }
-        }
-        min_exp
-    }
 }
 
 fn fmt_bits(prec: u64) -> BigFormat {
@@ -873,7 +858,10 @@ fn check_exp_overflow_underflow(
         e_min
     };
     // `log2_rnd(128, Rounding::Faithful)` is accurate enough for directed rounding to 64 bits
-    // to give valid bounds.
+    // to give valid bounds. libbf instead rounds log(2) itself up for the
+    // overflow bound and down for the underflow bound, which makes the
+    // underflow bound (with a negative factor) slightly too high: it flushes
+    // `exp(x)` to zero for some `x` just above the smallest subnormal result.
     let log2 = log2_rnd(128, Rounding::Faithful);
 
     // a_low > e_max * log(2) implies exp(a) > 2^e_max.
@@ -987,7 +975,9 @@ fn pow_abs(
     precision: u64,
     format: BigFormat,
 ) -> (BigFloat, Status) {
-    // Crude overflow and underflow tests from bounds of y*log(x).
+    // Crude overflow and underflow tests from bounds of y*log(x). For y < 0
+    // libbf swaps the rounding directions of the products but not the bounds,
+    // so its tests are slightly off; these are the actual bounds.
     let log_lo = x.log(fmt_dir(64, Rounding::TowardNegative));
     let log_hi = x.log(fmt_dir(64, Rounding::TowardPositive));
     let (lo, hi) = if y.sign.is_negative() {
@@ -1438,8 +1428,6 @@ fn sincos_select(
         r.mul_exp2_mut(1);
     }
 
-    let modv = ((modv % 4) + 4) % 4;
-
     let c = if !need_cos {
         None
     } else if (modv & 1) == 0 {
@@ -1517,7 +1505,7 @@ fn atan_internal(a: &BigFloat, prec: u64, add_pi2: bool) -> (BigFloat, Status) {
 
     if i != 0 {
         let mut pi_part = pi_rndf(prec1);
-        if i != 2 && i != -2 {
+        if i != 2 {
             pi_part.mul_exp2_mut(-1);
         }
         if i < 0 {
