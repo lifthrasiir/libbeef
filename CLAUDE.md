@@ -25,6 +25,12 @@ cargo test --features vs              # all three at once
 cargo doc --open               # generate and view rustdoc
 ```
 
+The NTT has two compile-time configurations, as libbf: scalar (default) and the vectorized one of libbf's `__AVX2__` build, used when `avx2` and `fma` are both enabled on x86-64. Check changes to `src/float/ntt*` in both, with a separate target dir to avoid rebuilding the main one:
+
+```bash
+RUSTFLAGS="-C target-feature=+avx2,+fma" CARGO_TARGET_DIR=<scratch dir> cargo test
+```
+
 No linter or formatter config is checked in; use `cargo fmt` and `cargo clippy` as usual.
 
 ### bftest in detail
@@ -76,7 +82,9 @@ Values do not carry their own precision — this mirrors libbf's design. Each op
 | `src/float/mod.rs` | `BigFloat`, `Float<F>`, `Integer`, `Sign`, core arithmetic (~6k lines) |
 | `src/float/conv.rs` | `bf_atof` / `bf_ftoa` — string ↔ number conversion |
 | `src/float/mp.rs` | Multi-precision integer kernels (`mp_recip`, `mp_sqrtrem`) |
-| `src/float/ntt.rs` | Number-theoretic transform for large multiplication |
+| `src/float/ntt.rs` | Number-theoretic transform for large multiplication (shared part) |
+| `src/float/ntt/scalar.rs` | NTT kernels and moduli of the scalar configuration |
+| `src/float/ntt/avx2.rs` | NTT kernels and moduli of the AVX2+FMA configuration (`__AVX2__` in libbf) |
 | `src/float/transc.rs` | Transcendental functions (exp, log, pow, trig) |
 | `src/decimal/mod.rs` | `BigDecimal`, `Decimal<F>` — port of libbf's `bfdec_*` (~2k lines) |
 | `src/decimal/mp.rs` | Base-10^19 limb kernels (`mp_*_dec`) |

@@ -99,6 +99,13 @@ pub fn isqrt(a: u64) -> u64 {
 /// base-2 logarithm of the transform length. Corresponds to
 /// `bf_get_fft_size` in libbf.
 ///
+/// As in libbf, the parameters depend on the configuration of the transform,
+/// which is chosen at compile time: builds for x86-64 with the `avx2` and
+/// `fma` target features enabled (for example with
+/// `-C target-feature=+avx2,+fma` or `-C target-cpu=x86-64-v3`) use the
+/// vectorized transform of libbf's `__AVX2__` configuration, with smaller
+/// moduli; other builds use the scalar one.
+///
 /// # Panics
 ///
 /// Panics if the product is too large for the transform.
@@ -2132,7 +2139,13 @@ fn bf_add_internal_into(
 
 fn bf_mul_direct(a: &BigFloat, b: &BigFloat, sign: Sign, format: BigFormat) -> (BigFloat, Status) {
     let mut result = BigFloat::new();
-    let status = bf_mul_direct_into(&mut result, MulArg::Ref(a), Some(MulArg::Ref(b)), sign, format);
+    let status = bf_mul_direct_into(
+        &mut result,
+        MulArg::Ref(a),
+        Some(MulArg::Ref(b)),
+        sign,
+        format,
+    );
     (result, status)
 }
 
