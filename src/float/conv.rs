@@ -24,14 +24,6 @@ fn get_limb_radix(radix: u8) -> u64 {
     radixl
 }
 
-fn ceil_log2_u64(a: u64) -> u32 {
-    if a <= 1 {
-        0
-    } else {
-        64 - (a - 1).leading_zeros()
-    }
-}
-
 fn smod(a: i64, b: i64) -> u64 {
     let r = a % b;
     if r < 0 {
@@ -141,7 +133,7 @@ fn bf_integer_from_radix_rec(
 
 fn bf_integer_from_radix(tab: &[u64], n: u64, radix: u8) -> BigFloat {
     let radixl = get_limb_radix(radix);
-    let pow_tab_len = ceil_log2_u64(n) as usize + 2;
+    let pow_tab_len = super::ceil_log2(n) as usize + 2;
     let mut pow_tab = vec![BigFloat::new(); pow_tab_len];
     bf_integer_from_radix_rec(tab, n, 0, n, radixl, &mut pow_tab)
 }
@@ -167,13 +159,13 @@ fn bf_integer_to_radix_rec(
         return;
     }
     if n == 1 {
-        out[0] = get_bits_from_bf(a, a.limbs().len() as i64 * 64 - a.raw_exp());
+        out[0] = super::get_bits(a.limbs(), a.limbs().len() as i64 * 64 - a.raw_exp());
         return;
     }
     if n == 2 {
         let pos = a.limbs().len() as i64 * 64 - a.raw_exp();
-        let lo = get_bits_from_bf(a, pos);
-        let hi = get_bits_from_bf(a, pos + 64);
+        let lo = super::get_bits(a.limbs(), pos);
+        let hi = super::get_bits(a.limbs(), pos + 64);
         let t = (hi as u128) << 64 | lo as u128;
         out[0] = (t % radixl as u128) as u64;
         out[1] = (t / radixl as u128) as u64;
@@ -241,33 +233,11 @@ fn bf_integer_to_radix_rec(
 
 fn bf_integer_to_radix(a: &BigFloat, n: u64, radixl: u64) -> Vec<u64> {
     let mut out = vec![0u64; n as usize];
-    let radixl_bits = ceil_log2_u64(radixl);
-    let pow_tab_len = (ceil_log2_u64(n) as usize + 2) * 2;
+    let radixl_bits = super::ceil_log2(radixl);
+    let pow_tab_len = (super::ceil_log2(n) as usize + 2) * 2;
     let mut pow_tab = Vec::with_capacity(pow_tab_len);
     bf_integer_to_radix_rec(&mut out, a, n, 0, n, radixl, radixl_bits, &mut pow_tab);
     out
-}
-
-fn get_bits_from_bf(a: &BigFloat, pos: i64) -> u64 {
-    let limbs = a.limbs();
-    let len = limbs.len();
-    let i = pos >> 6;
-    let p = (pos & 63) as u32;
-    let a0 = if i >= 0 && (i as usize) < len {
-        limbs[i as usize]
-    } else {
-        0
-    };
-    if p == 0 {
-        a0
-    } else {
-        let a1 = if (i + 1) >= 0 && ((i + 1) as usize) < len {
-            limbs[(i + 1) as usize]
-        } else {
-            0
-        };
-        (a0 >> p) | (a1 << (64 - p))
-    }
 }
 
 fn bf_mul_pow_radix(
@@ -313,7 +283,7 @@ fn bf_mul_pow_radix(
     let mut ziv_extra_bits = 16_u64;
     loop {
         let prec1 = prec.saturating_add(ziv_extra_bits);
-        let extra_bits = (ceil_log2_u64(e) * 2 + 1) as u64;
+        let extra_bits = (super::ceil_log2(e) * 2 + 1) as u64;
         let work_prec = prec1.saturating_add(extra_bits);
         let work_fmt = BigFormat {
             precision: Precision::Bits(work_prec),
@@ -370,7 +340,7 @@ fn bf_convert_to_radix(
 
         let r = loop {
             let prec = prec0 + ziv_extra_bits;
-            let extra_bits = (ceil_log2_u64(abs_exp) * 2 + 1) as u64;
+            let extra_bits = (super::ceil_log2(abs_exp) * 2 + 1) as u64;
             let work_prec = prec + extra_bits;
             let work_fmt = BigFormat {
                 precision: Precision::Bits(work_prec),
@@ -451,7 +421,7 @@ fn output_digits(out: &mut String, a: &BigFloat, radix: u8, n_digits: u64, dot_p
                 let v = radix_limbs.get(pos as usize).copied().unwrap_or(0);
                 limb_to_a(&mut buf, v, radix, digits_per_limb as usize);
             } else {
-                let v = get_bits_from_bf(a, pos);
+                let v = super::get_bits(a.limbs(), pos);
                 limb_to_a2(&mut buf, v, radix_bits, digits_per_limb as usize);
             }
             buf_pos = first_buf_pos;
@@ -1200,7 +1170,7 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
             let mut d = ceil_div_i64(pos, radix_bits);
             // Remove the trailing zero digits.
             let digit_mask = (1_u64 << radix_bits) - 1;
-            while d > 1 && get_bits_from_bf(&r, pos - d * radix_bits) & digit_mask == 0 {
+            while d > 1 && super::get_bits(r.limbs(), pos - d * radix_bits) & digit_mask == 0 {
                 d -= 1;
             }
             nd = d;

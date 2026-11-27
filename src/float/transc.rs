@@ -87,20 +87,14 @@ fn const_precision(format: BigFormat) -> Option<u64> {
     format.precision.finite()
 }
 
+/// libbf's `bf_isqrt`: the integer square root of `a`.
 fn isqrt(a: u64) -> u64 {
     if a == 0 {
         return 0;
     }
-    // Newton's iteration from an initial overestimate; avoids `f64::sqrt`,
-    // which is unavailable in `no_std`.
-    let mut s = 1u64 << (64 - a.leading_zeros()).div_ceil(2);
-    loop {
-        let t = (s + a / s) / 2;
-        if t >= s {
-            return s;
-        }
-        s = t;
-    }
+    let k = a.leading_zeros() & !1;
+    let mut r = 0;
+    super::mp::mp_sqrtrem1(&mut r, a << k) >> (k >> 1)
 }
 
 impl BigFloat {
@@ -460,7 +454,7 @@ impl BigFloat {
         };
 
         if self.exp < 0 {
-            let e = sat_add(2 * self.exp, self.exp - 2);
+            let e = i64::saturating_add(2 * self.exp, self.exp - 2);
             let len_bits = (self.limbs.len() as i64) * 64 + 2;
             if e < self.exp - (precision as i64 + 2).max(len_bits) {
                 let (result, status) = add_epsilon(self, e, !self.sign.is_negative(), format);
@@ -514,7 +508,7 @@ impl BigFloat {
         };
 
         if self.exp < 0 {
-            let e = sat_add(2 * self.exp, self.exp - 1);
+            let e = i64::saturating_add(2 * self.exp, self.exp - 1);
             let len_bits = (self.limbs.len() as i64) * 64 + 2;
             if e < self.exp - (precision as i64 + 2).max(len_bits) {
                 let (result, status) = add_epsilon(self, e, self.sign.is_negative(), format);
@@ -573,7 +567,7 @@ impl BigFloat {
         }
 
         if self.exp < 0 {
-            let e = sat_add(2 * self.exp, self.exp - 1);
+            let e = i64::saturating_add(2 * self.exp, self.exp - 1);
             let len_bits = (self.limbs.len() as i64) * 64 + 2;
             if e < self.exp - (precision as i64 + 2).max(len_bits) {
                 let (result, status) = add_epsilon(self, e, !self.sign.is_negative(), format);
@@ -664,7 +658,7 @@ impl BigFloat {
         }
 
         if self.exp < 0 {
-            let e = sat_add(2 * self.exp, self.exp - 2);
+            let e = i64::saturating_add(2 * self.exp, self.exp - 2);
             let len_bits = (self.limbs.len() as i64) * 64 + 2;
             if e < self.exp - (precision as i64 + 2).max(len_bits) {
                 let (result, status) = add_epsilon(self, e, self.sign.is_negative(), format);
@@ -859,10 +853,6 @@ fn fmt_inf() -> BigFormat {
         precision: Precision::Infinite,
         ..BigFormat::INTERNAL
     }
-}
-
-fn sat_add(a: i64, b: i64) -> i64 {
-    a.saturating_add(b)
 }
 
 /// Crude overflow and underflow tests for `exp(a)` with `a_low <= a <= a_high`.
@@ -1080,7 +1070,7 @@ fn pow_int_exponent(
 fn pow_int(x: &BigFloat, y: &BigFloat, prec: u64) -> (BigFloat, Status) {
     let y1 = get_limb(y).unsigned_abs();
     // XXX (from libbf): proof for the added precision
-    let ceil_log2_y1 = u64::from(64 - (y1 - 1).leading_zeros());
+    let ceil_log2_y1 = u64::from(super::ceil_log2(y1));
     let fmt1 = fmt_bits_ext(prec + ceil_log2_y1 * 2 + 8);
     let (mut r, mut status) = super::bf_pow_ui(x, y1, fmt1);
     if y.sign.is_negative() {

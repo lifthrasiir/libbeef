@@ -1182,7 +1182,7 @@ impl BigFloat {
             }
         } else {
             let total_bits = (self.limbs.len() as i64) * 64;
-            let v = get_bits_abs(&self.limbs, total_bits - self.exp);
+            let v = get_bits(&self.limbs, total_bits - self.exp);
             (negate(v), Status::empty())
         }
     }
@@ -1426,19 +1426,17 @@ impl BigFloat {
             return false;
         }
 
-        let precision = i128::from(precision);
-        let k = i128::from(k);
-        let bit_pos = (self.limbs.len() as i128) * 64 - 1 - precision;
+        let bit_pos = (self.limbs.len() as i64) * 64 - 1 - precision;
         let mut n = k - precision;
         let is_nearest = matches!(rounding, Rounding::NearestEven | Rounding::NearestAway);
-        let mut bit = get_abs_bit_signed(&self.limbs, bit_pos);
+        let mut bit = get_bit(&self.limbs, bit_pos);
         if is_nearest {
             bit = !bit;
         }
         let mut bit_pos = bit_pos - 1;
         n -= 1;
         while n != 0 {
-            if get_abs_bit_signed(&self.limbs, bit_pos) != bit {
+            if get_bit(&self.limbs, bit_pos) != bit {
                 return true;
             }
             bit_pos -= 1;
@@ -1674,14 +1672,14 @@ fn bf_round_in_place(
         let sticky_scan_pos = (prec + 1).max(0);
         sticky_scan_pos < l * 64 && scan_bit_nz(&r.limbs, l * 64 - 1 - sticky_scan_pos)
     };
-    let guard = prec >= 0 && prec < l * 64 && get_abs_bit(&r.limbs, guard_pos as usize);
+    let guard = prec >= 0 && prec < l * 64 && get_bit(&r.limbs, guard_pos);
     let inexact = guard || sticky;
     let add_one = match format.rounding {
         Rounding::NearestEven => {
             guard
                 && (sticky
                     // Round to even: look at the bit at `prec - 1`.
-                    || (prec >= 1 && get_abs_bit(&r.limbs, (l * 64 - prec) as usize)))
+                    || (prec >= 1 && get_bit(&r.limbs, l * 64 - prec)))
         }
         Rounding::NearestAway | Rounding::Faithful => guard,
         Rounding::TowardZero => false,
@@ -1815,44 +1813,14 @@ fn bf_cmpu(a: &BigFloat, b: &BigFloat) -> Ordering {
     }
     let len = a.limbs.len().max(b.limbs.len());
     for i in (0..len).rev() {
-        let v1 = bf_get_limbz(a, (a.limbs.len() as i64) - (len as i64) + (i as i64));
-        let v2 = bf_get_limbz(b, (b.limbs.len() as i64) - (len as i64) + (i as i64));
+        let v1 = get_limbz(&a.limbs, (a.limbs.len() as i64) - (len as i64) + (i as i64));
+        let v2 = get_limbz(&b.limbs, (b.limbs.len() as i64) - (len as i64) + (i as i64));
         match v1.cmp(&v2) {
             Ordering::Equal => {}
             order => return order,
         }
     }
     Ordering::Equal
-}
-
-#[inline(always)]
-fn bf_get_limbz(a: &BigFloat, idx: i64) -> u64 {
-    if idx < 0 || idx as usize >= a.limbs.len() {
-        0
-    } else {
-        a.limbs[idx as usize]
-    }
-}
-
-#[inline(always)]
-fn bf_get_bits(tab: &[u64], pos: i64) -> u64 {
-    let i = pos >> 6;
-    let p = (pos & 63) as u32;
-    let a0 = if i < 0 || i as usize >= tab.len() {
-        0
-    } else {
-        tab[i as usize]
-    };
-    if p == 0 {
-        a0
-    } else {
-        let a1 = if (i + 1) < 0 || (i + 1) as usize >= tab.len() {
-            0
-        } else {
-            tab[(i + 1) as usize]
-        };
-        (a0 >> p) | (a1 << (64 - p))
-    }
 }
 
 #[inline]
@@ -1862,8 +1830,8 @@ fn bf_count_cancelled_bits(a: &BigFloat, b: &BigFloat) -> i64 {
     let mut n = 0_i64;
 
     let (v1, v2) = loop {
-        let v1 = bf_get_limbz(a, bit_offset >> 6);
-        let v2 = bf_get_bits(&b.limbs, bit_offset + b_offset);
+        let v1 = get_limbz(&a.limbs, bit_offset >> 6);
+        let v2 = get_bits(&b.limbs, bit_offset + b_offset);
         if v1 != v2 {
             break (v1, v2);
         }
@@ -1888,8 +1856,8 @@ fn bf_count_cancelled_bits(a: &BigFloat, b: &BigFloat) -> i64 {
 
     bit_offset -= 64;
     loop {
-        let v1 = bf_get_limbz(a, bit_offset >> 6);
-        let v2 = bf_get_bits(&b.limbs, bit_offset + b_offset);
+        let v1 = get_limbz(&a.limbs, bit_offset >> 6);
+        let v2 = get_bits(&b.limbs, bit_offset + b_offset);
         if v1 != 0 || v2 != u64::MAX {
             n += i64::from(v1.leading_zeros().min((!v2).leading_zeros()));
             break;
@@ -2011,7 +1979,7 @@ fn bf_add_internal_into(
         };
         let v2 = if bp + 64 > 0 && bp < (b.limbs.len() as i64) * 64 {
             inflag = true;
-            bf_get_bits(&b.limbs, bp)
+            get_bits(&b.limbs, bp)
         } else {
             0
         } ^ sub_mask;
@@ -2034,7 +2002,7 @@ fn bf_add_internal_into(
         z |= sum;
     }
 
-    // `bf_get_bits(b, b_bit_offset + i * 64)` reads two limbs of `b` at a
+    // `get_bits(b, b_bit_offset + i * 64)` reads two limbs of `b` at a
     // constant bit shift. The limbs for which every read is in range are
     // added without bounds checks.
     let b_base = b_bit_offset >> 6;
@@ -2343,11 +2311,22 @@ fn bf_div_finite_into(
     r.normalize_and_round_mut(format)
 }
 
+/// libbf's `ceil_log2` (0 for 0 and 1).
+pub(crate) fn ceil_log2(a: u64) -> u32 {
+    if a <= 1 {
+        0
+    } else {
+        64 - (a - 1).leading_zeros()
+    }
+}
+
 fn status_to_option<T>((v, status): (T, Status)) -> Option<T> {
     status.is_empty().then_some(v)
 }
 
-fn get_limbz_abs(limbs: &[u64], idx: i64) -> u64 {
+/// libbf's `get_limbz`: the limb at `idx`, or 0 out of range.
+#[inline(always)]
+fn get_limbz(limbs: &[u64], idx: i64) -> u64 {
     if idx < 0 {
         0
     } else {
@@ -2355,14 +2334,17 @@ fn get_limbz_abs(limbs: &[u64], idx: i64) -> u64 {
     }
 }
 
-fn get_bits_abs(limbs: &[u64], pos: i64) -> u64 {
+/// libbf's `get_bits`: the 64 bits starting at bit `pos` (counted from the
+/// least significant bit of `limbs[0]`), zero-extended on both sides.
+#[inline(always)]
+pub(crate) fn get_bits(limbs: &[u64], pos: i64) -> u64 {
     let i = pos >> 6;
     let p = (pos & 63) as u32;
-    let a0 = get_limbz_abs(limbs, i);
+    let a0 = get_limbz(limbs, i);
     if p == 0 {
         a0
     } else {
-        let a1 = get_limbz_abs(limbs, i + 1);
+        let a1 = get_limbz(limbs, i + 1);
         (a0 >> p) | (a1 << (64 - p))
     }
 }
@@ -2476,8 +2458,8 @@ fn bf_logic_op_direct<F: Fn(u64, u64) -> u64>(a: &BigFloat, b: &BigFloat, op: F)
     let mut a_carry = a_neg;
     let mut b_carry = b_neg;
     for (i, out) in result.iter_mut().enumerate() {
-        let ma = bf_get_bits(&a.limbs, a_off + (i as i64) * 64);
-        let mb = bf_get_bits(&b.limbs, b_off + (i as i64) * 64);
+        let ma = get_bits(&a.limbs, a_off + (i as i64) * 64);
+        let mb = get_bits(&b.limbs, b_off + (i as i64) * 64);
         let va = if a_neg {
             let v = (!ma).wrapping_add(u64::from(a_carry));
             a_carry = a_carry && ma == 0;
@@ -2539,7 +2521,7 @@ fn sub_abs_limbs(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut borrow = if b.is_empty() {
         0
     } else {
-        mp_sub_abs(&mut out[..b.len()], a, b, 0)
+        mp::mp_sub(&mut out[..b.len()], a, b, 0)
     };
     let mut index = b.len();
     while borrow != 0 && index < out.len() {
@@ -2551,22 +2533,6 @@ fn sub_abs_limbs(a: &[u64], b: &[u64]) -> Vec<u64> {
     debug_assert_eq!(borrow, 0);
     trim_limbs(&mut out);
     out
-}
-
-#[inline]
-fn mp_sub_abs(out: &mut [u64], op1: &[u64], op2: &[u64], borrow: u64) -> u64 {
-    debug_assert!(op1.len() >= out.len());
-    debug_assert!(op2.len() >= out.len());
-    let mut borrow = borrow;
-    for i in 0..out.len() {
-        let value = op1[i];
-        let difference = value.wrapping_sub(op2[i]);
-        let borrow1 = u64::from(difference > value);
-        let difference_with_borrow = difference.wrapping_sub(borrow);
-        borrow = u64::from(difference_with_borrow > difference) | borrow1;
-        out[i] = difference_with_borrow;
-    }
-    borrow
 }
 
 pub(crate) fn div_rem_abs_limbs(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
@@ -2666,7 +2632,7 @@ pub(crate) fn sqrt_rem_abs_limbs(n: &[u64]) -> (Vec<u64>, Vec<u64>) {
         let high_bit = pair * 2 + 1;
         let low_bit = pair * 2;
         let pair_value =
-            (u64::from(get_abs_bit(n, high_bit)) << 1) | u64::from(get_abs_bit(n, low_bit));
+            (u64::from(get_bit(n, high_bit as i64)) << 1) | u64::from(get_bit(n, low_bit as i64));
         add_small_abs(&mut rem, pair_value);
 
         let mut candidate = root.clone();
@@ -2701,20 +2667,9 @@ fn abs_bit_len(limbs: &[u64]) -> usize {
 }
 
 #[inline]
-fn get_abs_bit(limbs: &[u64], bit: usize) -> bool {
-    limbs
-        .get(bit / 64)
-        .is_some_and(|limb| ((limb >> (bit % 64)) & 1) != 0)
-}
-
-#[inline]
-fn get_abs_bit_signed(limbs: &[u64], bit: i128) -> bool {
-    if bit < 0 {
-        return false;
-    }
-    usize::try_from(bit)
-        .ok()
-        .is_some_and(|bit| get_abs_bit(limbs, bit))
+/// libbf's `get_bit`: the bit at `pos`, or 0 out of range.
+fn get_bit(limbs: &[u64], pos: i64) -> bool {
+    get_limbz(limbs, pos >> 6) >> (pos & 63) & 1 != 0
 }
 
 #[inline]

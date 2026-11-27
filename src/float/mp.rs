@@ -87,6 +87,19 @@ fn mp_sub_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     borrow
 }
 
+/// libbf's `mp_sub`: `res` = `op1` - `op2` - `borrow` over `res.len()` limbs.
+pub(crate) fn mp_sub(res: &mut [u64], op1: &[u64], op2: &[u64], mut borrow: u64) -> u64 {
+    for ((r, &a), &b) in res.iter_mut().zip(op1).zip(op2) {
+        let diff = a.wrapping_sub(b);
+        let b1 = u64::from(diff > a);
+        let diff2 = diff.wrapping_sub(borrow);
+        let b2 = u64::from(diff2 > diff);
+        *r = diff2;
+        borrow = b1 | b2;
+    }
+    borrow
+}
+
 /// In-place variant of `mp_sub`: `res[..n] -= op2[..n]` (mirrors C's aliased
 /// `mp_sub(tab, tab, op2, …)` calls, which Rust's borrow rules cannot express
 /// through `mp_sub`).

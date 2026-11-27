@@ -1,8 +1,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::get_bits_abs;
 use super::mp::mp_mul_basecase;
+use super::{ceil_log2, get_bits};
 
 const LIMB_BITS: u32 = 64;
 const LIMB_LOG2_BITS: u32 = 6;
@@ -161,14 +161,6 @@ fn put_bits(tab: &mut [u64], len: usize, pos: i64, val: u64) {
     }
 }
 
-fn ceil_log2(a: u64) -> i32 {
-    if a <= 1 {
-        0
-    } else {
-        (LIMB_BITS - (a - 1).leading_zeros()) as i32
-    }
-}
-
 impl BFNTTState {
     #[allow(clippy::needless_range_loop)]
     fn new() -> Self {
@@ -271,9 +263,8 @@ impl BFNTTState {
                 .chunks_exact(fft_per_block)
                 .zip(in1.chunks_exact(fft_per_block))
                 .zip(tab_out.chunks_exact_mut(2 * fft_per_block))
-                .zip(trig.chunks_exact(2));
-            for (((a0s, a1s), out), c) in blocks {
-                let (c, c_inv) = (c[0], c[1]);
+                .zip(trig.as_chunks::<2>().0);
+            for (((a0s, a1s), out), &[c, c_inv]) in blocks {
                 let (out0, out1) = out.split_at_mut(fft_per_block);
                 for (((&a0, &a1), b0), b1) in a0s.iter().zip(a1s).zip(out0).zip(out1) {
                     *b0 = add_mod(a0, a1, m2);
@@ -351,7 +342,7 @@ fn ntt_fft_partial(
     let m_inv = s.ntt_mods_div[m_idx];
     let c0 = s.ntt_proot_pow[m_idx][inverse][k1 + k2];
     let mut c_mul = 1_u64;
-    assert!(n2 % strip_len == 0);
+    assert!(n2.is_multiple_of(strip_len));
     for j in (0..n2).step_by(strip_len) {
         for i in 0..n1 {
             for l in 0..strip_len {
@@ -431,19 +422,18 @@ fn limb_to_ntt(
     };
     let n = (fft_len as i64).min((a_len as i64 * LIMB_BITS as i64 + dpl as i64 - 1) / dpl as i64);
     for i in 0..n as usize {
-        let a0 = get_bits_abs(taba, i as i64 * dpl as i64);
+        let a0 = get_bits(taba, i as i64 * dpl as i64);
         let (a, a0_low) = if dpl <= LIMB_BITS as i32 {
             ((a0 & base_mask1) as u128, 0_u64)
         } else {
-            let a1 = get_bits_abs(taba, i as i64 * dpl as i64 + LIMB_BITS as i64);
+            let a1 = get_bits(taba, i as i64 * dpl as i64 + LIMB_BITS as i64);
             if dpl <= (LIMB_BITS as i32 + NTT_MOD_LOG2_MIN as i32) {
                 (a0 as u128 | ((a1 & base_mask1) as u128) << LIMB_BITS, 0_u64)
             } else {
                 let (a1v, a2) = if dpl > 2 * LIMB_BITS as i32 {
                     (
                         a1,
-                        get_bits_abs(taba, i as i64 * dpl as i64 + LIMB_BITS as i64 * 2)
-                            & base_mask1,
+                        get_bits(taba, i as i64 * dpl as i64 + LIMB_BITS as i64 * 2) & base_mask1,
                     )
                 } else {
                     (a1 & base_mask1, 0_u64)
@@ -572,7 +562,7 @@ pub(crate) fn bf_get_fft_size(len: u64) -> (i32, i32, i32) {
         let mut dpl = ((int_bits - 4) / 2)
             .min(2 * LIMB_BITS as i32 + 2 * NTT_MOD_LOG2_MIN as i32 - NTT_MOD_LOG2_MAX as i32);
         loop {
-            let fft_len_log2 = ceil_log2((len * LIMB_BITS as u64).div_ceil(dpl as u64));
+            let fft_len_log2 = ceil_log2((len * LIMB_BITS as u64).div_ceil(dpl as u64)) as i32;
             if fft_len_log2 > NTT_PROOT_2EXP as i32 {
                 break;
             }
