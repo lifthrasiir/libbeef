@@ -77,6 +77,42 @@ pub fn clear_cache() {
     ntt::fft_clear_cache();
 }
 
+/// Returns the integer square root `floor(sqrt(a))`. Corresponds to
+/// `bf_isqrt` in libbf.
+///
+/// ```
+/// assert_eq!(libbeef::isqrt(99), 9);
+/// assert_eq!(libbeef::isqrt(u64::MAX), u32::MAX as u64);
+/// ```
+pub fn isqrt(a: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    let k = a.leading_zeros() & !1;
+    let mut r = 0;
+    mp::mp_sqrtrem1(&mut r, a << k) >> (k >> 1)
+}
+
+/// Returns the parameters that the number-theoretic transform uses for a
+/// product of `len` limbs in total: `(dpl, nb_mods, fft_len_log2)`, that is
+/// the number of bits per NTT coefficient, the number of moduli, and the
+/// base-2 logarithm of the transform length. Corresponds to
+/// `bf_get_fft_size` in libbf.
+///
+/// # Panics
+///
+/// Panics if the product is too large for the transform.
+///
+/// ```
+/// let (dpl, nb_mods, fft_len_log2) = libbeef::get_fft_size(1000);
+/// assert!(u64::from(dpl) << fft_len_log2 >= 1000 * 64);
+/// assert!((3..=5).contains(&nb_mods));
+/// ```
+pub fn get_fft_size(len: u64) -> (u32, u32, u32) {
+    let (dpl, nb_mods, fft_len_log2) = ntt::bf_get_fft_size(len);
+    (dpl as u32, nb_mods as u32, fft_len_log2 as u32)
+}
+
 /// Represents the sign of a floating-point number.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Sign {
@@ -454,9 +490,18 @@ impl BigFloat {
         self.is_zero() || (self.is_finite() && self.get_exp_min() >= 0)
     }
 
-    /// `bf_get_exp_min`: the exponent of the lowest set bit of a finite
-    /// non-zero value, 0 otherwise.
-    pub(crate) fn get_exp_min(&self) -> i64 {
+    /// Returns the exponent of the lowest set bit of a finite non-zero value,
+    /// so that the value is an integer multiple of `2^get_exp_min()`, or 0
+    /// for zeros, infinities and NaN. Corresponds to `bf_get_exp_min` in libbf.
+    ///
+    /// ```
+    /// use libbeef::BigFloat;
+    ///
+    /// assert_eq!(BigFloat::from_f64(12.0).get_exp_min(), 2);
+    /// assert_eq!(BigFloat::from_f64(0.375).get_exp_min(), -3);
+    /// assert_eq!(BigFloat::nan().get_exp_min(), 0);
+    /// ```
+    pub fn get_exp_min(&self) -> i64 {
         match self.limbs.iter().position(|&l| l != 0) {
             Some(i) => {
                 let low = (self.limbs.len() - i) as i64 * 64;

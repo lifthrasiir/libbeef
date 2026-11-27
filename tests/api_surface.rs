@@ -503,3 +503,47 @@ fn decimal_wrapper_compares_like_big_decimal() {
     assert!(b > a);
     assert_eq!(format!("{b:e}"), "4e0");
 }
+
+#[test]
+fn bf_functions_without_a_type_are_exposed() {
+    use libbeef::{get_fft_size, isqrt, BigFormat, Status};
+
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    for a in [0, 1, 2, 3, 4, 15, 16, 17, u64::MAX, u64::MAX - 1, 1 << 63]
+        .into_iter()
+        .chain((0..10_000).map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x >> (x % 64)
+        }))
+    {
+        let r = u128::from(isqrt(a));
+        assert!(
+            r * r <= u128::from(a) && u128::from(a) < (r + 1) * (r + 1),
+            "isqrt({a})"
+        );
+    }
+
+    for len in [2, 100, 10_000, 1_000_000] {
+        let (dpl, nb_mods, fft_len_log2) = get_fft_size(len);
+        assert!(u64::from(dpl) << fft_len_log2 >= len * 64, "{len}");
+        assert!((3..=5).contains(&nb_mods));
+    }
+
+    // bf_mul_pow_radix in a power-of-two and another radix, and exactly.
+    let three = BigFloat::from_u64(3);
+    assert_eq!(
+        three.mul_pow_radix(16, -2, BigFormat::BINARY64),
+        BigFloat::from_f64(3.0 / 256.0)
+    );
+    let inf = BigFormat {
+        precision: libbeef::Precision::Infinite,
+        ..BigFormat::BINARY64
+    };
+    assert_eq!(
+        three.mul_pow_radix_status(7, 30, inf),
+        (BigFloat::from(3 * 7_u128.pow(30)), Status::empty())
+    );
+    assert_eq!(BigFloat::from_f64(-0.375).get_exp_min(), -3);
+}

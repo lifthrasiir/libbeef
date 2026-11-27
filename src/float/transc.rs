@@ -87,16 +87,6 @@ fn const_precision(format: BigFormat) -> Option<u64> {
     format.precision.finite()
 }
 
-/// libbf's `bf_isqrt`: the integer square root of `a`.
-fn isqrt(a: u64) -> u64 {
-    if a == 0 {
-        return 0;
-    }
-    let k = a.leading_zeros() & !1;
-    let mut r = 0;
-    super::mp::mp_sqrtrem1(&mut r, a << k) >> (k >> 1)
-}
-
 impl BigFloat {
     /// Multiplies `self` by 2^e, with infinite precision and the maximal exponent range.
     ///
@@ -1262,7 +1252,7 @@ fn exp_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {
         get_limb(&q)
     };
 
-    let k = isqrt(prec.div_ceil(2));
+    let k = crate::float::isqrt(prec.div_ceil(2));
     let l = (prec.saturating_sub(1)) / k + 1;
     let mut prec1 = prec + (k + 2 * l + 18) + k + 8;
     if a.exp > 0 {
@@ -1312,7 +1302,7 @@ fn log_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {
         n -= 1;
     }
 
-    let k = isqrt(prec.div_ceil(2));
+    let k = crate::float::isqrt(prec.div_ceil(2));
     let l = prec / (2 * k) + 1;
     let prec1 = prec + k + 2 * l + 32;
     let fmt1 = fmt_bits(prec1);
@@ -1377,7 +1367,7 @@ fn sincos_select(
     need_cos: bool,
 ) -> (Option<BigFloat>, Option<BigFloat>) {
     let inf = fmt_inf();
-    let k = isqrt(prec / 2);
+    let k = crate::float::isqrt(prec / 2);
     let l = prec / (2 * k) + 1;
     let prec1 = prec + 2 * k + l + 8;
     let fmt1 = fmt_bits(prec1);
@@ -1458,7 +1448,7 @@ fn sincos_select(
 }
 
 fn atan_internal(a: &BigFloat, prec: u64, add_pi2: bool) -> (BigFloat, Status) {
-    let k = isqrt(prec.div_ceil(2));
+    let k = crate::float::isqrt(prec.div_ceil(2));
     let l = prec / (2 * k) + 1;
     let prec1 = prec + k + 2 * l + 32;
     let fmt1 = fmt_bits(prec1);

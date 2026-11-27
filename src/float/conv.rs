@@ -464,6 +464,39 @@ fn limb_to_a(buf: &mut Vec<u8>, mut n: u64, radix: u8, len: usize) {
 }
 
 impl BigFloat {
+    /// Multiplies `self` by `radix^expn`, rounding the result to `format`.
+    /// Corresponds to `bf_mul_pow_radix` in libbf.
+    ///
+    /// See [`mul_pow_radix_status`](Self::mul_pow_radix_status).
+    pub fn mul_pow_radix(&self, radix: u8, expn: i64, format: BigFormat) -> Self {
+        self.mul_pow_radix_status(radix, expn, format).0
+    }
+
+    /// Multiplies `self` by `radix^expn`, rounding the result to `format`,
+    /// and returns the status flags as well. Corresponds to
+    /// `bf_mul_pow_radix` in libbf.
+    ///
+    /// The result is correctly rounded (by Ziv's strategy). At infinite
+    /// precision, as in libbf, a division by the power that is not exact
+    /// is rounded to the precision of `self` and reports `INEXACT`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `radix` is less than 2.
+    ///
+    /// ```
+    /// use libbeef::{BigFloat, BigFormat, Status};
+    ///
+    /// let (x, status) = BigFloat::from_u64(3).mul_pow_radix_status(10, -1, BigFormat::BINARY64);
+    /// assert_eq!(x.to_f64(libbeef::Rounding::NearestEven), 0.3);
+    /// assert_eq!(status, Status::INEXACT);
+    /// assert_eq!(BigFloat::from_u64(3).mul_pow_radix(10, 2, BigFormat::BINARY64), BigFloat::from_u64(300));
+    /// ```
+    pub fn mul_pow_radix_status(&self, radix: u8, expn: i64, format: BigFormat) -> (Self, Status) {
+        assert!(radix >= 2, "radix {radix} is less than 2");
+        bf_mul_pow_radix(self, radix, expn, format.precision.prec(), format)
+    }
+
     /// Parses a number from a string in a given radix, returning the value and
     /// the number of bytes consumed. Corresponds to `bf_atof` in libbf.
     ///

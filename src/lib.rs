@@ -52,7 +52,8 @@ pub mod status;
 
 pub use decimal::{BigDecimal, Decimal};
 pub use float::{
-    clear_cache, mp_recip, mp_sqrtrem, BigFloat, DivRemMode, Float, FpCategory, Integer, Sign,
+    clear_cache, get_fft_size, isqrt, mp_recip, mp_sqrtrem, BigFloat, DivRemMode, Float,
+    FpCategory, Integer, Sign,
 };
 pub use format::{
     formats, mul_log2_radix, BigFormat, DecimalFormat, ExpBits, Format, NoRadixPointPrec,
