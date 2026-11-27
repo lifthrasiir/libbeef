@@ -397,3 +397,18 @@ fn to_string_radix_is_the_fixed_format() {
     );
     assert_eq!(a.to_string_radix(37, 3, Rounding::NearestEven, false), None);
 }
+
+#[test]
+fn fixed_style_needs_digits() {
+    // libbf asserts on `BF_FTOA_FORMAT_FIXED` with prec = 0.
+    for radix in [10, 16, 3, 2] {
+        let o = ToStringOptions {
+            radix,
+            precision: 0,
+            style: FormatStyle::Fixed,
+            ..ToStringOptions::default()
+        };
+        assert_eq!(BigFloat::from_f64(1.5).to_string_with(o), None);
+        assert_eq!(BigFloat::from_f64(0.0).to_string_with(o), None);
+    }
+}

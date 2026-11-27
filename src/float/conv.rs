@@ -660,9 +660,10 @@ impl BigFloat {
     /// Converts this number to a string as described by `options`.
     /// Corresponds to `bf_ftoa` in libbf.
     ///
-    /// Returns `None` if the radix is out of range, or if a free format is
-    /// requested with a precision that is infinite (or too large) while the
-    /// radix is not a power of two.
+    /// Returns `None` if the radix is out of range, if the fixed style is
+    /// requested without digits, or if a free format is requested with a
+    /// precision that is infinite (or too large) while the radix is not a
+    /// power of two.
     ///
     /// ```
     /// use libbeef::ftoa::{FormatStyle, ToStringOptions};
@@ -1083,7 +1084,9 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
     let prec = options.precision;
     let rounding = options.rounding;
     let fmt = options.style;
-    if !(2..=36).contains(&radix) || prec > BF_PREC_INF {
+    // libbf asserts on the fixed style without digits.
+    if !(2..=36).contains(&radix) || prec > BF_PREC_INF || (fmt == FormatStyle::Fixed && prec == 0)
+    {
         return None;
     }
 
