@@ -178,3 +178,14 @@ fn rem_special_operands_match_libbf() {
     assert_eq!(r.to_f64(Rounding::NearestEven), 1.0);
     assert_eq!(st, libbeef::Status::INEXACT);
 }
+
+#[test]
+#[ignore = "allocates a 2^32-bit quotient (several GiB), like libbf would"]
+fn rem_with_exponent_gap_beyond_u32() {
+    // a = 2^(2^32 + 4); 2^(2^32+4) mod 7 = 2^((2^32+4) mod 3) = 2^2 = 4.
+    let a = BigFloat::from_raw(libbeef::Sign::Positive, (1 << 32) + 5, vec![1 << 63]);
+    let r = a.rem(&i(7), BigFormat::BINARY64, DivRemMode::TowardZero);
+    assert_eq!(to_i(&r), 4);
+    let (_, r2, _) = a.div_rem_status(&i(7), BigFormat::BINARY64, DivRemMode::TowardZero);
+    assert_eq!(to_i(&r2), 4);
+}
