@@ -1442,8 +1442,7 @@ fn sincos_select(
     } else {
         let mut cancel = 0_i64;
         loop {
-            let prec2 = prec1 as i64 + a.exp + cancel;
-            let prec2 = prec2.max(64) as u64;
+            let prec2 = (prec1 as i64 + a.exp + cancel) as u64;
             let pi = pi_rndf(prec2);
             let half_pi = pi.mul_exp2(-1);
             let (q, rem) = a.remquo(&half_pi, fmt_bits(prec2), Rounding::NearestEven);
@@ -1516,9 +1515,6 @@ fn sincos_select(
 }
 
 fn atan_internal(a: &BigFloat, prec: u64, add_pi2: bool) -> (BigFloat, Status) {
-    if a.is_zero() && !add_pi2 {
-        return (a.clone(), Status::empty());
-    }
     let k = isqrt(prec.div_ceil(2));
     let l = prec / (2 * k) + 1;
     let prec1 = prec + k + 2 * l + 32;
@@ -1596,7 +1592,7 @@ fn atan2_internal(y: &BigFloat, x: &BigFloat, prec: u64) -> (BigFloat, Status) {
         y.div(x, fmt_faithful(prec1))
     };
 
-    let (mut r, mut ret) = atan_internal(&t, prec1, false);
+    let (mut r, mut ret) = t.atan_status(fmt_faithful(prec1));
 
     if x.sign.is_negative() {
         let mut pi = pi_rndf(prec1);
