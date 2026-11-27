@@ -1394,7 +1394,7 @@ impl BigFloat {
     /// Tests whether this value can be correctly rounded to `precision` bits with the
     /// given rounding mode, assuming at least `k` correct bits are available.
     /// Corresponds to `bf_can_round` in libbf.
-    pub fn can_round(&self, precision: u64, rounding: Rounding, k: u64) -> bool {
+    pub fn can_round(&self, precision: i64, rounding: Rounding, k: i64) -> bool {
         if !self.is_finite() {
             return false;
         }

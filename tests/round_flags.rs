@@ -229,3 +229,13 @@ fn a8_bf_prec_inf_is_infinite() {
         );
     }
 }
+
+#[test]
+fn can_round_accepts_negative_precisions() {
+    // As `bf_can_round` with a `slimb_t` precision: rounding 0.75 * 2^-10 to
+    // an integer (precision = exponent = -10) is always possible.
+    let x = BigFloat::from_f64(0.75 * 2f64.powi(-10));
+    assert!(x.can_round(-10, Rounding::NearestEven, 53));
+    assert!(x.can_round(-10, Rounding::TowardZero, 53));
+    assert!(!x.can_round(-10, Rounding::TowardZero, -9));
+}

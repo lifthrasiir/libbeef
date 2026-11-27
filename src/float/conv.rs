@@ -331,7 +331,7 @@ fn bf_mul_pow_radix(
 
         // Only an inexact intermediate result needs the rounding test.
         let need_more = ret.contains(Status::INEXACT)
-            && !r.can_round(prec, format.rounding, prec1)
+            && !r.can_round(prec as i64, format.rounding, prec1 as i64)
             && !overflow;
         if !need_more {
             let (rounded, st) = r.round_status_owned(format);
@@ -358,11 +358,6 @@ fn bf_convert_to_radix(
         initial_e
     } else {
         1 + mul_log2_radix(a.raw_exp() - 1, radix, true, false).unwrap_or(0)
-    };
-
-    let _inf = BigFormat {
-        precision: Precision::Infinite,
-        ..BigFormat::INTERNAL
     };
 
     loop {
@@ -396,10 +391,7 @@ fn bf_convert_to_radix(
             // to an integer; otherwise retry with more precision. libbf has no
             // cap here: the intermediate power of the radix eventually becomes
             // exact, which makes the quotient exact as well.
-            if ret.contains(Status::INEXACT)
-                && !r.is_zero()
-                && !r.can_round(r.raw_exp() as u64, rnd_mode, prec)
-            {
+            if ret.contains(Status::INEXACT) && !r.can_round(r.raw_exp(), rnd_mode, prec as i64) {
                 ziv_extra_bits = ziv_extra_bits + ziv_extra_bits / 2;
                 continue;
             }

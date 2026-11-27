@@ -819,7 +819,7 @@ pub fn run_can_round_property(rng: &mut Mt19937_64, count: usize, _prec: u64) {
             2 => Rounding::TowardPositive,
             _ => Rounding::TowardNegative,
         };
-        if !a.can_round(precision, rounding, k) {
+        if !a.can_round(precision as i64, rounding, k as i64) {
             continue;
         }
 
@@ -1487,7 +1487,7 @@ pub fn run_rrandom_can_round(rng: &mut Mt19937_64, count: usize, prec: u64) {
             _ => Rounding::TowardNegative,
         };
 
-        if !a.can_round(prec, rounding, k) {
+        if !a.can_round(prec as i64, rounding, k as i64) {
             continue;
         }
 

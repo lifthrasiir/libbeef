@@ -42,7 +42,7 @@ fn const_get(
         }
         let mut t = cache.val.clone();
         t.sign = Sign::from_negative(negative);
-        if !t.can_round(prec, format.rounding, prec1) {
+        if !t.can_round(prec as i64, format.rounding, prec1 as i64) {
             // Add more precision and retry.
             ziv_extra_bits += ziv_extra_bits / 2;
         } else {
@@ -1196,7 +1196,7 @@ fn ziv_rounding(
             if !ret.contains(Status::INEXACT) {
                 break (r, Status::empty());
             }
-            if r.can_round(precision, rnd_mode, prec1) {
+            if r.can_round(precision as i64, rnd_mode, prec1 as i64) {
                 // The INEXACT flag goes through the rounding so that a
                 // subnormal result also reports UNDERFLOW.
                 break (r, Status::INEXACT);
