@@ -594,16 +594,41 @@ pub(crate) fn bf_get_fft_size(len: u64) -> (i32, i32, i32) {
     (dpl_found, nb_mods_found, fft_len_log2_found)
 }
 
-/// The product of `a_tab` and `b_tab` in the NTT domain, as computed by
-/// libbf's `fft_mul` before `ntt_to_limb`. Returns the buffer, `dpl`,
-/// `nb_mods` and `fft_len_log2`. The memory of `b`'s transform is freed when
-/// this returns, before the caller allocates the result.
+/// The limbs of a multiplication operand.
+pub(crate) enum MulOperand<'a> {
+    Borrowed(&'a [u64]),
+    /// The limbs from the given index on, of a value that the result replaces
+    /// (libbf's `FFT_MUL_R_OVERLAP_A` and `FFT_MUL_R_OVERLAP_B`): its memory
+    /// is freed as soon as it is no longer needed.
+    Owned(Vec<u64>, usize),
+}
+
+impl MulOperand<'_> {
+    fn tab(&self) -> &[u64] {
+        match self {
+            MulOperand::Borrowed(tab) => tab,
+            MulOperand::Owned(limbs, start) => &limbs[*start..],
+        }
+    }
+}
+
+/// The product of `a` and `b` (`a` itself if `None`) in the NTT domain, as
+/// computed by libbf's `fft_mul` before `ntt_to_limb`. Returns the buffer,
+/// `dpl`, `nb_mods` and `fft_len_log2`. The memory of `b`'s transform is freed
+/// when this returns, before the caller allocates the result.
 fn fft_mul_ntt(
     s: &mut BFNTTState,
-    a_tab: &[u64],
-    b_tab: &[u64],
+    a: MulOperand,
+    b: Option<MulOperand>,
 ) -> (Vec<NTTLimb>, i32, usize, usize) {
-    let len = a_tab.len() + b_tab.len();
+    // As libbf, transform an owned operand first so that it is freed early.
+    let (a, b) = match (a, b) {
+        (a @ MulOperand::Borrowed(_), Some(b @ MulOperand::Owned(..))) => (b, Some(a)),
+        (a, b) => (a, b),
+    };
+    let a_tab = a.tab();
+    let b_len = b.as_ref().map_or(a_tab.len(), |b| b.tab().len());
+    let len = a_tab.len() + b_len;
     let (dpl, nb_mods, fft_len_log2) = bf_get_fft_size(len as u64);
     let fft_len_log2 = fft_len_log2 as usize;
     let fft_len = 1_usize << fft_len_log2;
@@ -619,11 +644,15 @@ fn fft_mul_ntt(
         NB_MODS - nb_mods,
         nb_mods,
     );
+    // `a` is no longer needed, unless it is `b` as well.
+    let mut b = Some(b.unwrap_or(a));
     let reduced_mem = fft_len_log2 >= 14;
     let mut buf2 = if reduced_mem {
         vec![0_u64; fft_len]
     } else {
         let mut buf2 = vec![0_u64; fft_len * nb_mods];
+        let b_tab = b.take().unwrap();
+        let b_tab = b_tab.tab();
         limb_to_ntt(
             s,
             &mut buf2,
@@ -638,6 +667,7 @@ fn fft_mul_ntt(
     };
     for j in 0..nb_mods {
         let ptr = if reduced_mem {
+            let b_tab = b.as_ref().unwrap().tab();
             limb_to_ntt(
                 s,
                 &mut buf2,
@@ -668,7 +698,11 @@ fn fft_mul_ntt(
 /// libbf's `fft_mul` with `FFT_MUL_R_NORESIZE`: writes the product into
 /// `result`, which has exactly `a_tab.len() + b_tab.len()` limbs.
 fn fft_mul(s: &mut BFNTTState, result: &mut [u64], a_tab: &[u64], b_tab: &[u64]) {
-    let (buf1, dpl, nb_mods, fft_len_log2) = fft_mul_ntt(s, a_tab, b_tab);
+    let (buf1, dpl, nb_mods, fft_len_log2) = fft_mul_ntt(
+        s,
+        MulOperand::Borrowed(a_tab),
+        Some(MulOperand::Borrowed(b_tab)),
+    );
     ntt_to_limb(s, result, result.len(), &buf1, fft_len_log2, dpl, nb_mods);
 }
 
@@ -697,12 +731,14 @@ pub(crate) fn mp_mul(result: &mut [u64], op1: &[u64], op2: &[u64]) {
     }
 }
 
-/// The product of `bf_mul`: `out` = `a` * `b` with `a.len() >= b.len()`,
-/// resizing `out` to `a.len() + b.len()` limbs.
-pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
-    debug_assert!(a.len() >= b.len() && !b.is_empty());
-    let len = a.len() + b.len();
-    if b.len() >= FFT_MUL_THRESHOLD {
+/// The product of `bf_mul`: `out` = `a` * `b` (`a` itself if `None`) with
+/// `a.len() >= b.len()`, resizing `out` to `a.len() + b.len()` limbs.
+pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: MulOperand, b: Option<MulOperand>) {
+    let a_len = a.tab().len();
+    let b_len = b.as_ref().map_or(a_len, |b| b.tab().len());
+    debug_assert!(a_len >= b_len && b_len > 0);
+    let len = a_len + b_len;
+    if b_len >= FFT_MUL_THRESHOLD {
         // As `fft_mul` without flags: free the result first and allocate it
         // once the transforms are done.
         *out = Vec::new();
@@ -712,6 +748,6 @@ pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     } else {
         out.clear();
         out.resize(len, 0);
-        mp_mul_basecase(out, a, b);
+        mp_mul_basecase(out, a.tab(), b.as_ref().unwrap_or(&a).tab());
     }
 }

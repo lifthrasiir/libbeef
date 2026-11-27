@@ -639,7 +639,7 @@ impl BigFloat {
     /// In-place multiplication. Returns the status flags.
     pub fn mul_assign(&mut self, rhs: &Self, format: BigFormat) -> Status {
         let a = core::mem::take(self);
-        self.set_mul(&a, rhs, format)
+        bf_mul_into(self, MulArg::Owned(a), Some(MulArg::Ref(rhs)), format)
     }
 
     /// In-place addition. Returns the status flags.
@@ -664,28 +664,7 @@ impl BigFloat {
 
     /// Sets `self` to `a * b`, reusing the existing allocation. Returns the status flags.
     pub fn set_mul(&mut self, a: &Self, b: &Self, format: BigFormat) -> Status {
-        format.assert_no_radix_point_precision();
-        if a.is_nan() || b.is_nan() {
-            *self = Self::nan();
-            return Status::empty();
-        }
-        let sign = a.sign * b.sign;
-        match (a.classify(), b.classify()) {
-            (FpCategory::Infinite, FpCategory::Zero) | (FpCategory::Zero, FpCategory::Infinite) => {
-                *self = Self::nan();
-                return Status::INVALID_OP;
-            }
-            (FpCategory::Infinite, _) | (_, FpCategory::Infinite) => {
-                *self = Self::infinity(sign);
-                return Status::empty();
-            }
-            (FpCategory::Zero, _) | (_, FpCategory::Zero) => {
-                *self = Self::zero(sign);
-                return Status::empty();
-            }
-            _ => {}
-        }
-        bf_mul_direct_into(self, a, b, sign, format)
+        bf_mul_into(self, MulArg::Ref(a), Some(MulArg::Ref(b)), format)
     }
 
     /// Sets `self` to `a + b`, reusing the existing allocation. Returns the status flags.
@@ -769,7 +748,7 @@ impl BigFloat {
     /// ```
     pub fn sqr_assign(&mut self, format: BigFormat) -> Status {
         let a = core::mem::take(self);
-        self.set_mul(&a, &a, format)
+        bf_mul_into(self, MulArg::Owned(a), None, format)
     }
 
     /// Reverse subtraction: sets `self` to `lhs - self`. Returns the status flags.
@@ -2153,40 +2132,93 @@ fn bf_add_internal_into(
 
 fn bf_mul_direct(a: &BigFloat, b: &BigFloat, sign: Sign, format: BigFormat) -> (BigFloat, Status) {
     let mut result = BigFloat::new();
-    let status = bf_mul_direct_into(&mut result, a, b, sign, format);
+    let status = bf_mul_direct_into(&mut result, MulArg::Ref(a), Some(MulArg::Ref(b)), sign, format);
     (result, status)
+}
+
+/// An operand of [`bf_mul_into`]. An owned operand is a value that the result
+/// replaces (libbf's `r == a` or `r == b`): as in libbf's `fft_mul`, its
+/// memory is freed as soon as it is no longer needed.
+enum MulArg<'a> {
+    Ref(&'a BigFloat),
+    Owned(BigFloat),
+}
+
+impl<'a> MulArg<'a> {
+    fn get(&self) -> &BigFloat {
+        match self {
+            MulArg::Ref(x) => x,
+            MulArg::Owned(x) => x,
+        }
+    }
+
+    /// The limbs from `start` on.
+    fn into_limbs(self, start: usize) -> ntt::MulOperand<'a> {
+        match self {
+            MulArg::Ref(x) => ntt::MulOperand::Borrowed(&x.limbs[start..]),
+            MulArg::Owned(x) => ntt::MulOperand::Owned(x.limbs, start),
+        }
+    }
+}
+
+/// libbf's `bf_mul` writing into `r`; `b` is `None` for a squaring.
+fn bf_mul_into(r: &mut BigFloat, a: MulArg, b: Option<MulArg>, format: BigFormat) -> Status {
+    format.assert_no_radix_point_precision();
+    let (a_ref, b_ref) = (a.get(), b.as_ref().unwrap_or(&a).get());
+    if a_ref.is_nan() || b_ref.is_nan() {
+        *r = BigFloat::nan();
+        return Status::empty();
+    }
+    let sign = a_ref.sign * b_ref.sign;
+    match (a_ref.classify(), b_ref.classify()) {
+        (FpCategory::Infinite, FpCategory::Zero) | (FpCategory::Zero, FpCategory::Infinite) => {
+            *r = BigFloat::nan();
+            return Status::INVALID_OP;
+        }
+        (FpCategory::Infinite, _) | (_, FpCategory::Infinite) => {
+            *r = BigFloat::infinity(sign);
+            return Status::empty();
+        }
+        (FpCategory::Zero, _) | (_, FpCategory::Zero) => {
+            *r = BigFloat::zero(sign);
+            return Status::empty();
+        }
+        _ => {}
+    }
+    bf_mul_direct_into(r, a, b, sign, format)
 }
 
 /// Multiply into `r`, reusing its allocation (mirrors C `bf_mul` writing into
 /// `r->tab`). `r` must not alias `a` or `b`.
 fn bf_mul_direct_into(
     r: &mut BigFloat,
-    a: &BigFloat,
-    b: &BigFloat,
+    a: MulArg,
+    b: Option<MulArg>,
     sign: Sign,
     format: BigFormat,
 ) -> Status {
-    let (a, b) = if a.limbs.len() < b.limbs.len() {
-        (b, a)
-    } else {
-        (a, b)
+    // A squaring has equal lengths, so it is never swapped.
+    let (a, b) = match b {
+        Some(b) if a.get().limbs.len() < b.get().limbs.len() => (b, Some(a)),
+        b => (a, b),
     };
+    let a_full = a.get().limbs.len();
+    let b_full = b.as_ref().unwrap_or(&a).get().limbs.len();
+    let exp = a.get().exp + b.as_ref().unwrap_or(&a).get().exp;
 
-    let mut a_len = a.limbs.len();
-    let mut b_len = b.limbs.len();
-
+    let mut a_len = a_full;
+    let mut b_len = b_full;
     if format.rounding == Rounding::Faithful {
         let precl = (format.precision.prec() + 2).div_ceil(64) as usize;
         a_len = a_len.min(precl);
         b_len = b_len.min(precl);
     }
 
-    let a_tab = &a.limbs[a.limbs.len() - a_len..];
-    let b_tab = &b.limbs[b.limbs.len() - b_len..];
-
-    ntt::bf_mul_limbs(&mut r.limbs, a_tab, b_tab);
+    let a_op = a.into_limbs(a_full - a_len);
+    let b_op = b.map(|b| b.into_limbs(b_full - b_len));
+    ntt::bf_mul_limbs(&mut r.limbs, a_op, b_op);
     r.sign = sign;
-    r.exp = a.exp + b.exp;
+    r.exp = exp;
     r.normalize_and_round_mut(format)
 }
 
