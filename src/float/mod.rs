@@ -756,7 +756,7 @@ impl BigFloat {
             _ => {}
         }
         if matches!(format.precision, Precision::Infinite) {
-            let (result, status) = a.div_status(b, format);
+            let (result, status) = bf_div_exact(a, b, sign, format);
             *self = result;
             return status;
         }
@@ -928,25 +928,6 @@ impl BigFloat {
             (_, FpCategory::Infinite) => return (Self::zero(sign), Status::empty()),
             (FpCategory::Zero, _) => return (Self::zero(sign), Status::empty()),
             _ => {}
-        }
-
-        if matches!(format.precision, Precision::Infinite) {
-            if let (Some(a), Some(b)) = (self.to_signed_int_limbs(), rhs.to_signed_int_limbs()) {
-                let (quotient, remainder) = div_rem_signed_ints(&a, &b);
-                if remainder.limbs.is_empty() {
-                    return (Self::from_signed_int_limbs(quotient), Status::empty());
-                }
-            }
-        }
-
-        if matches!(format.precision, Precision::Infinite) {
-            if let (Some(a), Some(b)) =
-                (self.to_scaled_signed_limbs(), rhs.to_scaled_signed_limbs())
-            {
-                if let Some(exact) = div_scaled_signed_exact(&a, &b) {
-                    return (Self::from_scaled_signed_limbs(exact), Status::empty());
-                }
-            }
         }
 
         bf_div_direct(self, rhs, sign, format)
@@ -1277,22 +1258,7 @@ impl BigFloat {
         let precision = match format.precision {
             Precision::Bits(p) => p,
             Precision::Digits(d) => decimal_digits_to_binary_precision(d),
-            Precision::Infinite => {
-                // Infinite precision: only return exact results
-                match self.to_abs_int_limbs() {
-                    Some(n) => {
-                        let (root, rem) = sqrt_rem_abs_limbs(&n);
-                        if rem.is_empty() {
-                            return (
-                                Self::from_abs_int_limbs(root, Sign::Positive),
-                                Status::empty(),
-                            );
-                        }
-                        return (Self::nan(), Status::INVALID_OP);
-                    }
-                    None => return (Self::nan(), Status::INVALID_OP),
-                }
-            }
+            Precision::Infinite => return bf_sqrt_exact(self, format),
         };
 
         bf_sqrt_direct(
@@ -1335,7 +1301,7 @@ impl BigFloat {
             Precision::Bits(p) => p,
             Precision::Digits(d) => decimal_digits_to_binary_precision(d),
             Precision::Infinite => {
-                let (result, status) = a.sqrt_status(format);
+                let (result, status) = bf_sqrt_exact(a, format);
                 *self = result;
                 return status;
             }
@@ -1594,14 +1560,6 @@ impl BigFloat {
 
         trim_limbs(&mut limbs);
         Some(limbs)
-    }
-
-    fn from_signed_int_limbs(value: SignedInt) -> Self {
-        Self::from_abs_int_limbs(value.limbs, value.sign)
-    }
-
-    fn from_scaled_signed_limbs(value: ScaledSignedInt) -> Self {
-        Self::from_abs_int_limbs_scaled(value.limbs, value.sign, value.low_exp)
     }
 
     fn from_abs_int_limbs(limbs: Vec<u64>, sign: Sign) -> Self {
@@ -2397,18 +2355,47 @@ fn bf_sqrt_direct_into(
     r.normalize_and_round_mut(format)
 }
 
+/// Division at `Precision::Infinite` (finite non-zero operands). libbf fails
+/// there with `BF_ST_MEM_ERROR`; libbeef returns the quotient if it is exact
+/// and NaN with `INVALID_OP` otherwise. An exact quotient `A/B * 2^k` has at
+/// most as many significant bits as `A`, so dividing at that precision either
+/// is exact or proves that no exact quotient exists.
+fn bf_div_exact(a: &BigFloat, b: &BigFloat, sign: Sign, format: BigFormat) -> (BigFloat, Status) {
+    let prec = (a.limbs.len() as u64) * 64;
+    let fmt = BigFormat {
+        precision: Precision::Bits(prec),
+        rounding: Rounding::TowardZero,
+        ..BigFormat::INTERNAL_EXT
+    };
+    let mut q = BigFloat::new();
+    if bf_div_finite_into(&mut q, a, b, sign, fmt, prec).contains(Status::INEXACT) {
+        return (BigFloat::nan(), Status::INVALID_OP);
+    }
+    q.round_status_owned(format)
+}
+
+/// Square root at `Precision::Infinite` (finite positive operand), exact or
+/// NaN with `INVALID_OP` like [`bf_div_exact`]. An exact root has at most half
+/// as many significant bits as its square.
+fn bf_sqrt_exact(a: &BigFloat, format: BigFormat) -> (BigFloat, Status) {
+    let prec = (a.limbs.len() as u64) * 32 + 1;
+    let fmt = BigFormat {
+        precision: Precision::Bits(prec),
+        rounding: Rounding::TowardZero,
+        ..BigFormat::INTERNAL_EXT
+    };
+    let (r, status) = bf_sqrt_direct(a, fmt, fmt);
+    if status.contains(Status::INEXACT) {
+        return (BigFloat::nan(), Status::INVALID_OP);
+    }
+    r.round_status_owned(format)
+}
+
 fn bf_div_direct(a: &BigFloat, b: &BigFloat, sign: Sign, format: BigFormat) -> (BigFloat, Status) {
     let precision = match format.precision {
         Precision::Bits(bits) => bits,
         Precision::Digits(digits) => decimal_digits_to_binary_precision(digits),
-        Precision::Infinite => {
-            // Infinite precision non-exact division: fall back to ScaledSignedInt path
-            let a_ssi = a.to_scaled_signed_limbs().unwrap();
-            let b_ssi = b.to_scaled_signed_limbs().unwrap();
-            return div_scaled_signed(&a_ssi, &b_ssi, format)
-                .map(|exact| BigFloat::from_scaled_signed_limbs(exact).round_status_owned(format))
-                .unwrap_or_else(|| (BigFloat::nan(), Status::INVALID_OP));
-        }
+        Precision::Infinite => return bf_div_exact(a, b, sign, format),
     };
 
     let mut result = BigFloat::new();
@@ -2626,117 +2613,6 @@ pub(crate) fn pow_integer_status(
         status |= round_status;
         (rounded, status)
     }
-}
-
-fn div_scaled_signed(
-    a: &ScaledSignedInt,
-    b: &ScaledSignedInt,
-    format: BigFormat,
-) -> Option<ScaledSignedInt> {
-    if b.limbs.is_empty() {
-        return None;
-    }
-    let sign = a.sign * b.sign;
-    if a.limbs.is_empty() {
-        return Some(ScaledSignedInt {
-            sign,
-            limbs: Vec::new(),
-            low_exp: 0,
-        });
-    }
-
-    let (integer_quotient, integer_remainder) = div_rem_abs_limbs(&a.limbs, &b.limbs);
-    if integer_remainder.is_empty() {
-        return Some(ScaledSignedInt {
-            sign,
-            limbs: integer_quotient,
-            low_exp: a.low_exp - b.low_exp,
-        });
-    }
-
-    let precision = match format.precision {
-        Precision::Bits(bits) => bits,
-        Precision::Digits(digits) => decimal_digits_to_binary_precision(digits),
-        Precision::Infinite => return None,
-    };
-    let precl = precision
-        .checked_add(2)?
-        .checked_add(63)?
-        .checked_div(64)
-        .and_then(|value| usize::try_from(value).ok())?;
-    let nb = b.limbs.len();
-    let n = a.limbs.len().max(precl);
-    let shift_limbs = n.checked_add(nb)?.checked_sub(a.limbs.len())?;
-    let shift = shift_limbs.checked_mul(64)?;
-    let shift = u32::try_from(shift).ok()?;
-
-    let mut numerator = a.limbs.clone();
-    if shift != 0 {
-        shl_limbs(&mut numerator, shift);
-    }
-    let (mut quotient, remainder) = div_rem_abs_limbs(&numerator, &b.limbs);
-    if !remainder.is_empty() {
-        if quotient.is_empty() {
-            quotient.push(1);
-        } else {
-            quotient[0] |= 1;
-        }
-    }
-
-    Some(ScaledSignedInt {
-        sign,
-        limbs: quotient,
-        low_exp: a.low_exp - b.low_exp - i64::from(shift),
-    })
-}
-
-fn div_scaled_signed_exact(a: &ScaledSignedInt, b: &ScaledSignedInt) -> Option<ScaledSignedInt> {
-    if b.limbs.is_empty() {
-        return None;
-    }
-    let sign = a.sign * b.sign;
-    if a.limbs.is_empty() {
-        return Some(ScaledSignedInt {
-            sign,
-            limbs: Vec::new(),
-            low_exp: 0,
-        });
-    }
-
-    let mut divisor = b.limbs.clone();
-    let twos = remove_low_zero_bits(&mut divisor);
-    if divisor != [1] {
-        let (quotient, remainder) = div_rem_abs_limbs(&a.limbs, &b.limbs);
-        if remainder.is_empty() {
-            return Some(ScaledSignedInt {
-                sign,
-                limbs: quotient,
-                low_exp: a.low_exp - b.low_exp,
-            });
-        }
-        return None;
-    }
-
-    Some(ScaledSignedInt {
-        sign,
-        limbs: a.limbs.clone(),
-        low_exp: a.low_exp - b.low_exp - i64::from(twos),
-    })
-}
-
-fn div_rem_signed_ints(a: &SignedInt, b: &SignedInt) -> (SignedInt, SignedInt) {
-    assert!(!b.limbs.is_empty(), "division by zero");
-    let (quotient, remainder) = div_rem_abs_limbs(&a.limbs, &b.limbs);
-    (
-        SignedInt {
-            sign: a.sign * b.sign,
-            limbs: quotient,
-        },
-        SignedInt {
-            sign: a.sign,
-            limbs: remainder,
-        },
-    )
 }
 
 /// Direct logic op on BigFloat values, mirroring libbf's `bf_logic_op`.
@@ -3522,28 +3398,6 @@ fn shr_limbs_exact(limbs: &mut Vec<u64>, shift: u32) -> bool {
     true
 }
 
-fn shr_limbs_trunc(limbs: &mut Vec<u64>, shift: u32) {
-    if limbs.is_empty() || shift == 0 {
-        return;
-    }
-    let word_shift = (shift / 64) as usize;
-    let bit_shift = shift % 64;
-    if word_shift >= limbs.len() {
-        limbs.clear();
-        return;
-    }
-    limbs.drain(..word_shift);
-    if bit_shift != 0 {
-        let mut carry = 0_u64;
-        for limb in limbs.iter_mut().rev() {
-            let next = *limb << (64 - bit_shift);
-            *limb = (*limb >> bit_shift) | carry;
-            carry = next;
-        }
-    }
-    trim_limbs(limbs);
-}
-
 #[inline]
 fn trim_limbs(limbs: &mut Vec<u64>) {
     while limbs.last() == Some(&0) {
@@ -3559,31 +3413,6 @@ fn remove_low_zero_limbs(limbs: &mut Vec<u64>) {
         .unwrap_or(limbs.len());
     if first_non_zero > 0 {
         limbs.drain(..first_non_zero);
-    }
-}
-
-fn remove_low_zero_bits(limbs: &mut Vec<u64>) -> u32 {
-    trim_limbs(limbs);
-    if limbs.is_empty() {
-        return 0;
-    }
-    let first_non_zero = limbs
-        .iter()
-        .position(|&limb| limb != 0)
-        .unwrap_or(limbs.len());
-    if first_non_zero > 0 {
-        limbs.drain(..first_non_zero);
-    }
-    let count = (first_non_zero as u32) * 64;
-    if limbs.is_empty() {
-        return count;
-    }
-    let shift = limbs[0].trailing_zeros();
-    if shift != 0 {
-        shr_limbs_trunc(limbs, shift);
-        count + shift
-    } else {
-        count
     }
 }
 
