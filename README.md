@@ -48,30 +48,33 @@ transcendentals. The asymptotic complexity is optimal for each operation class:
 | exp, log, sin, … | O(M(n) · log n) | AGM / binary splitting |
 
 Empirically (full data in [`docs/benchmark-report.md`](docs/benchmark-report.md)),
-libbeef tracks the C libbf's throughput with constant-factor overhead from Rust's
-bounds checking and allocation model:
+libbeef tracks the C libbf's throughput, ahead of it at small precisions and
+within a small constant factor at large ones (ns per 64-bit limb, ratios over
+the three precisions shown):
 
 | op | 256 bits | 30 000 bits | 300 000 bits | vs libbf | vs rug (GMP/MPFR) |
 |---|---:|---:|---:|---|---|
-| mul | 6.7 | 84 | 100 ns/limb | 1.3–2.0× | 0.9–1.3× |
-| div | 17.3 | 515 | 659 ns/limb | 1.1–1.4× | 2.6–3.5× |
-| sqrt | 38.3 | 384 | 597 ns/limb | 1.2–1.3× | 3.2–4.3× |
-| sin | 1051 | — | — ns/limb | 0.7× (faster) | 3.6× |
+| mul | 6.3 | 65 | 76 ns/limb | 0.4–1.3× | 0.9–1.9× |
+| div | 17.1 | 394 | 516 ns/limb | 0.6–1.1× | 1.1–6.1× |
+| sqrt | 36.7 | 294 | 466 ns/limb | 0.8–1.0× | 1.3–6.4× |
+| sin | 1002 | — | — ns/limb | 0.7× (faster) | 3.5× |
 
 The **mul** row is the most informative: a quadratic algorithm would show
 ~10× growth per decade of operand size (47 → 469 → 4688 limbs), but libbeef grows
-4.2× then 1.2× — the O(n log n) NTT envelope, the same shape as the C
-original. At 300k bits libbeef is ~2× libbf and 1.3× GMP, while being 4× faster
-than num-bigint's schoolbook/Toom multiplication.
+3.4× then 1.2× — the O(n log n) NTT envelope, the same shape as the C
+original. At 300k bits libbeef is 1.2× libbf and on par with GMP, while being
+5× faster than num-bigint's schoolbook/Toom multiplication.
 
-For **transcendentals**, libbeef matches or beats the C libbf on sin/cos/tan/pow
-and is within 15% on log/atan. The uniform 3–5× gap to MPFR is algorithmic
-(MPFR uses different, better algorithms for these functions; the C libbf shows
-the same gap).
+For **transcendentals**, libbeef beats the C libbf on
+sin/cos/tan/log/atan/atan2/acos at all measured precisions and is within 20% on
+asin/pow; exp at 112–256 bits is the one function where the C original is still
+clearly faster (up to 2.2×).
+The 1.5–7× gap to MPFR is algorithmic (MPFR uses different, better algorithms
+for these functions; the C libbf shows the same gap).
 
-Division and sqrt show a larger constant-factor gap to GMP/MPFR (~3×). This is
-an inherent property of libbf's Newton-reciprocal approach vs. GMP's tuned
-divide-and-conquer — the same ratio appears in the C original.
+Division and sqrt show a larger constant-factor gap to GMP/MPFR (3–6× at large
+precisions). This is an inherent property of libbf's Newton-reciprocal approach
+vs. GMP's tuned divide-and-conquer — the same ratio appears in the C original.
 
 ## Why libbeef?
 
@@ -110,9 +113,9 @@ legal review for LGPL is undesirable.
 ### When to use something else
 
 - **Maximum throughput at large precisions (>10k bits):** GMP/MPFR (via rug) has
-  a heavily tuned FFT and Toom-Cook stack with ~2–3× better constants for
-  multiplication and ~3× for division. If raw ns/op at million-bit precision is
-  the bottleneck, use rug.
+  a heavily tuned FFT and Toom-Cook stack with up to ~2× better constants for
+  multiplication and 3–6× for division and square root. If raw ns/op at
+  million-bit precision is the bottleneck, use rug.
 - **Integer-only workloads:** If you never need floating point, rounding, or
   transcendentals, num-bigint or malachite give you a simpler API focused
   purely on integers.
