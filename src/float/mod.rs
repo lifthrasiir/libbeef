@@ -2092,7 +2092,7 @@ fn bf_mul_direct_into(
     let a_tab = &a.limbs[a.limbs.len() - a_len..];
     let b_tab = &b.limbs[b.limbs.len() - b_len..];
 
-    ntt::mp_mul_into_vec(&mut r.limbs, a_tab, b_tab);
+    ntt::bf_mul_limbs(&mut r.limbs, a_tab, b_tab);
     r.sign = sign;
     r.exp = a.exp + b.exp;
     r.normalize_and_round_mut(format)
@@ -2514,42 +2514,6 @@ fn mp_sub_abs(out: &mut [u64], op1: &[u64], op2: &[u64], borrow: u64) -> u64 {
         out[i] = difference_with_borrow;
     }
     borrow
-}
-
-#[inline]
-fn mp_mul1_abs(out: &mut [u64], input: &[u64], multiplier: u64, carry: u64) -> u64 {
-    debug_assert!(out.len() >= input.len());
-    let mut carry = u128::from(carry);
-    for (dst, &value) in out.iter_mut().zip(input) {
-        let product = u128::from(value) * u128::from(multiplier) + carry;
-        *dst = product as u64;
-        carry = product >> 64;
-    }
-    carry as u64
-}
-
-#[inline]
-fn mp_add_mul1_abs(out: &mut [u64], input: &[u64], multiplier: u64) -> u64 {
-    debug_assert!(out.len() >= input.len());
-    let mut carry = 0_u128;
-    for (dst, &value) in out.iter_mut().zip(input) {
-        let product = u128::from(value) * u128::from(multiplier) + u128::from(*dst) + carry;
-        *dst = product as u64;
-        carry = product >> 64;
-    }
-    carry as u64
-}
-
-fn mp_mul_basecase_abs(out: &mut [u64], op1: &[u64], op2: &[u64]) {
-    debug_assert_eq!(out.len(), op1.len() + op2.len());
-    debug_assert!(!op1.is_empty());
-    debug_assert!(!op2.is_empty());
-
-    out[op1.len()] = mp_mul1_abs(out, op1, op2[0], 0);
-    for i in 1..op2.len() {
-        let carry = mp_add_mul1_abs(&mut out[i..], op1, op2[i]);
-        out[i + op1.len()] = carry;
-    }
 }
 
 pub(crate) fn div_rem_abs_limbs(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {

@@ -1,7 +1,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{mp_mul_basecase_abs, trim_limbs};
+use super::get_bits_abs;
+use super::mp::mp_mul_basecase;
 
 const LIMB_BITS: u32 = 64;
 const LIMB_LOG2_BITS: u32 = 6;
@@ -146,21 +147,6 @@ fn int_to_ntt_limb(a: u64, _m: u64) -> NTTLimb {
     a
 }
 
-fn get_bits(tab: &[u64], len: usize, pos: i64) -> u64 {
-    if pos < 0 {
-        return 0;
-    }
-    let i = (pos >> LIMB_LOG2_BITS) as usize;
-    let p = (pos & (LIMB_BITS as i64 - 1)) as u32;
-    let a0 = if i < len { tab[i] } else { 0 };
-    if p == 0 {
-        a0
-    } else {
-        let a1 = if i + 1 < len { tab[i + 1] } else { 0 };
-        (a0 >> p) | (a1 << (LIMB_BITS - p))
-    }
-}
-
 fn put_bits(tab: &mut [u64], len: usize, pos: i64, val: u64) {
     let i = (pos >> LIMB_LOG2_BITS) as usize;
     let p = (pos & (LIMB_BITS as i64 - 1)) as u32;
@@ -253,71 +239,60 @@ impl BFNTTState {
         self.ntt_trig[m_idx][inverse][k].as_deref()
     }
 
+    /// NTT of `buf` in place, using `tmp_buf` (of the same length) for the
+    /// intermediate steps (`ntt_fft(s, buf, buf, tmp_buf, ..)` in libbf).
     fn ntt_fft(
         &mut self,
-        out_buf: &mut [NTTLimb],
-        in_buf: &[NTTLimb],
+        buf: &mut [NTTLimb],
+        tmp_buf: &mut [NTTLimb],
         fft_len_log2: usize,
         inverse: usize,
         m_idx: usize,
-    ) -> bool {
+    ) {
         let m = NTT_MODS[m_idx];
-        let m2 = 2_u64.wrapping_mul(m);
+        let m2 = 2 * m;
         let n = 1_usize << fft_len_log2;
         let stride_in = n / 2;
-
-        let mut buf_a = in_buf.to_vec();
-        let mut buf_b = vec![0_u64; n];
-        let mut a_is_current = true;
-        let mut l = fft_len_log2;
         let mut nb_blocks = n;
         let mut fft_per_block = 1_usize;
-
+        let mut l = fft_len_log2;
+        let mut tab_in = &mut buf[..n];
+        let mut tab_out = &mut tmp_buf[..n];
+        let mut swapped = false;
         while nb_blocks != 2 {
             nb_blocks >>= 1;
-            let trig = match self.get_trig(l, inverse, m_idx) {
-                Some(t) => t.to_vec(),
-                None => return false,
-            };
-            let mut p = 0_usize;
-            let mut k = 0_usize;
-            let mut ti = 0_usize;
-            for _i in 0..nb_blocks {
-                let c = trig[ti];
-                let c_inv = trig[ti + 1];
-                ti += 2;
-                for j in 0..fft_per_block {
-                    let (a0, a1) = if a_is_current {
-                        (buf_a[k + j], buf_a[k + j + stride_in])
-                    } else {
-                        (buf_b[k + j], buf_b[k + j + stride_in])
-                    };
-                    let b0 = add_mod(a0, a1, m2);
-                    let b1 = mul_mod_fast3(a0.wrapping_sub(a1).wrapping_add(m2), c, m, c_inv);
-                    if a_is_current {
-                        buf_b[p + j] = b0;
-                        buf_b[p + j + fft_per_block] = b1;
-                    } else {
-                        buf_a[p + j] = b0;
-                        buf_a[p + j + fft_per_block] = b1;
-                    }
+            let trig = self
+                .get_trig(l, inverse, m_idx)
+                .expect("NTT size within NTT_TRIG_K_MAX");
+            // Block i reads `fft_per_block` values at `i * fft_per_block` of
+            // each half and writes `2 * fft_per_block` values at twice that.
+            let (in0, in1) = tab_in.split_at(stride_in);
+            let blocks = in0
+                .chunks_exact(fft_per_block)
+                .zip(in1.chunks_exact(fft_per_block))
+                .zip(tab_out.chunks_exact_mut(2 * fft_per_block))
+                .zip(trig.chunks_exact(2));
+            for (((a0s, a1s), out), c) in blocks {
+                let (c, c_inv) = (c[0], c[1]);
+                let (out0, out1) = out.split_at_mut(fft_per_block);
+                for (((&a0, &a1), b0), b1) in a0s.iter().zip(a1s).zip(out0).zip(out1) {
+                    *b0 = add_mod(a0, a1, m2);
+                    *b1 = mul_mod_fast3(a0.wrapping_sub(a1).wrapping_add(m2), c, m, c_inv);
                 }
-                k += fft_per_block;
-                p += 2 * fft_per_block;
             }
             fft_per_block <<= 1;
             l -= 1;
-            a_is_current = !a_is_current;
+            core::mem::swap(&mut tab_in, &mut tab_out);
+            swapped = !swapped;
         }
-
-        let src = if a_is_current { &buf_a } else { &buf_b };
+        // No twiddle in the last step, whose output goes to `buf`: `tab_out`
+        // after an odd number of steps, `tab_in` itself otherwise.
         for k in 0..stride_in {
-            let a0 = src[k];
-            let a1 = src[k + stride_in];
-            out_buf[k] = add_mod(a0, a1, m2);
-            out_buf[k + stride_in] = sub_mod(a0, a1, m2);
+            let (a0, a1) = (tab_in[k], tab_in[k + stride_in]);
+            let out = if swapped { &mut *tab_out } else { &mut *tab_in };
+            out[k] = add_mod(a0, a1, m2);
+            out[k + stride_in] = sub_mod(a0, a1, m2);
         }
-        true
     }
 
     fn ntt_vec_mul(
@@ -364,10 +339,11 @@ fn ntt_fft_partial(
     n2: usize,
     inverse: usize,
     m_idx: usize,
-) -> bool {
+) {
+    let mut buf3 = vec![0_u64; n1];
     if k2 == 0 {
-        let in_copy = buf1[..n1].to_vec();
-        return s.ntt_fft(buf1, &in_copy, k1, inverse, m_idx);
+        s.ntt_fft(buf1, &mut buf3, k1, inverse, m_idx);
+        return;
     }
     let strip_len = STRIP_LEN;
     let mut buf2 = vec![0_u64; n1 * strip_len];
@@ -375,24 +351,21 @@ fn ntt_fft_partial(
     let m_inv = s.ntt_mods_div[m_idx];
     let c0 = s.ntt_proot_pow[m_idx][inverse][k1 + k2];
     let mut c_mul = 1_u64;
-
-    let mut j = 0_usize;
-    while j < n2 {
+    assert!(n2 % strip_len == 0);
+    for j in (0..n2).step_by(strip_len) {
         for i in 0..n1 {
             for l in 0..strip_len {
                 buf2[i + l * n1] = buf1[i * n2 + (j + l)];
             }
         }
         for l in 0..strip_len {
+            let strip = &mut buf2[l * n1..(l + 1) * n1];
             if inverse != 0 {
-                mul_trig(&mut buf2[l * n1..], n1, c_mul, m, m_inv);
+                mul_trig(strip, n1, c_mul, m, m_inv);
             }
-            let in_copy = buf2[l * n1..l * n1 + n1].to_vec();
-            if !s.ntt_fft(&mut buf2[l * n1..l * n1 + n1], &in_copy, k1, inverse, m_idx) {
-                return false;
-            }
+            s.ntt_fft(strip, &mut buf3, k1, inverse, m_idx);
             if inverse == 0 {
-                mul_trig(&mut buf2[l * n1..], n1, c_mul, m, m_inv);
+                mul_trig(strip, n1, c_mul, m, m_inv);
             }
             c_mul = mul_mod_fast(c_mul, c0, m, m_inv);
         }
@@ -401,11 +374,10 @@ fn ntt_fft_partial(
                 buf1[i * n2 + (j + l)] = buf2[i + l * n1];
             }
         }
-        j += strip_len;
     }
-    true
 }
 
+/// `buf1` = `buf1` * `buf2` (cyclic convolution); `buf2` is clobbered.
 fn ntt_conv(
     s: &mut BFNTTState,
     buf1: &mut [NTTLimb],
@@ -413,38 +385,28 @@ fn ntt_conv(
     k: usize,
     k_tot: usize,
     m_idx: usize,
-) -> bool {
+) {
     let k1 = if k <= NTT_TRIG_K_MAX {
         k
     } else {
+        // Recursive split of the FFT.
         (k / 2).min(NTT_TRIG_K_MAX)
     };
     let k2 = k - k1;
     let n1 = 1_usize << k1;
     let n2 = 1_usize << k2;
 
-    if !ntt_fft_partial(s, buf1, k1, k2, n1, n2, 0, m_idx) {
-        return false;
-    }
-    if !ntt_fft_partial(s, buf2, k1, k2, n1, n2, 0, m_idx) {
-        return false;
-    }
+    ntt_fft_partial(s, buf1, k1, k2, n1, n2, 0, m_idx);
+    ntt_fft_partial(s, buf2, k1, k2, n1, n2, 0, m_idx);
     if k2 == 0 {
-        let b2c = buf2.to_vec();
-        s.ntt_vec_mul(buf1, &b2c, k, k_tot, m_idx);
+        s.ntt_vec_mul(buf1, buf2, k, k_tot, m_idx);
     } else {
         for i in 0..n1 {
-            let off = i * n2;
-            let mut b2s = buf2[off..off + n2].to_vec();
-            if !ntt_conv(s, &mut buf1[off..off + n2], &mut b2s, k2, k_tot, m_idx) {
-                return false;
-            }
+            let r = i * n2..(i + 1) * n2;
+            ntt_conv(s, &mut buf1[r.clone()], &mut buf2[r], k2, k_tot, m_idx);
         }
     }
-    if !ntt_fft_partial(s, buf1, k1, k2, n1, n2, 1, m_idx) {
-        return false;
-    }
-    true
+    ntt_fft_partial(s, buf1, k1, k2, n1, n2, 1, m_idx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -469,18 +431,18 @@ fn limb_to_ntt(
     };
     let n = (fft_len as i64).min((a_len as i64 * LIMB_BITS as i64 + dpl as i64 - 1) / dpl as i64);
     for i in 0..n as usize {
-        let a0 = get_bits(taba, a_len, i as i64 * dpl as i64);
+        let a0 = get_bits_abs(taba, i as i64 * dpl as i64);
         let (a, a0_low) = if dpl <= LIMB_BITS as i32 {
             ((a0 & base_mask1) as u128, 0_u64)
         } else {
-            let a1 = get_bits(taba, a_len, i as i64 * dpl as i64 + LIMB_BITS as i64);
+            let a1 = get_bits_abs(taba, i as i64 * dpl as i64 + LIMB_BITS as i64);
             if dpl <= (LIMB_BITS as i32 + NTT_MOD_LOG2_MIN as i32) {
                 (a0 as u128 | ((a1 & base_mask1) as u128) << LIMB_BITS, 0_u64)
             } else {
                 let (a1v, a2) = if dpl > 2 * LIMB_BITS as i32 {
                     (
                         a1,
-                        get_bits(taba, a_len, i as i64 * dpl as i64 + LIMB_BITS as i64 * 2)
+                        get_bits_abs(taba, i as i64 * dpl as i64 + LIMB_BITS as i64 * 2)
                             & base_mask1,
                     )
                 } else {
@@ -631,8 +593,9 @@ pub(crate) fn bf_get_fft_size(len: u64) -> (i32, i32, i32) {
             }
         }
     }
-    if dpl_found != 0
-        && dpl_found > (LIMB_BITS as i32 + NTT_MOD_LOG2_MIN as i32)
+    assert!(dpl_found != 0, "multiplication too large for the NTT");
+    // Limit dpl if possible to reduce the fixed cost of the limb/NTT conversion.
+    if dpl_found > (LIMB_BITS as i32 + NTT_MOD_LOG2_MIN as i32)
         && (((LIMB_BITS as i32 + NTT_MOD_LOG2_MIN as i32) as u64) << fft_len_log2_found as u64)
             >= len * LIMB_BITS as u64
     {
@@ -641,15 +604,18 @@ pub(crate) fn bf_get_fft_size(len: u64) -> (i32, i32, i32) {
     (dpl_found, nb_mods_found, fft_len_log2_found)
 }
 
-fn fft_mul(
+/// The product of `a_tab` and `b_tab` in the NTT domain, as computed by
+/// libbf's `fft_mul` before `ntt_to_limb`. Returns the buffer, `dpl`,
+/// `nb_mods` and `fft_len_log2`. The memory of `b`'s transform is freed when
+/// this returns, before the caller allocates the result.
+fn fft_mul_ntt(
     s: &mut BFNTTState,
     a_tab: &[u64],
-    a_len: usize,
     b_tab: &[u64],
-    b_len: usize,
-) -> Vec<u64> {
-    let len = a_len + b_len;
+) -> (Vec<NTTLimb>, i32, usize, usize) {
+    let len = a_tab.len() + b_tab.len();
     let (dpl, nb_mods, fft_len_log2) = bf_get_fft_size(len as u64);
+    let fft_len_log2 = fft_len_log2 as usize;
     let fft_len = 1_usize << fft_len_log2;
     let nb_mods = nb_mods as usize;
     let mut buf1 = vec![0_u64; fft_len * nb_mods];
@@ -658,72 +624,62 @@ fn fft_mul(
         &mut buf1,
         fft_len,
         a_tab,
-        a_len,
+        a_tab.len(),
         dpl,
         NB_MODS - nb_mods,
         nb_mods,
     );
     let reduced_mem = fft_len_log2 >= 14;
-    if !reduced_mem {
+    let mut buf2 = if reduced_mem {
+        vec![0_u64; fft_len]
+    } else {
         let mut buf2 = vec![0_u64; fft_len * nb_mods];
         limb_to_ntt(
             s,
             &mut buf2,
             fft_len,
             b_tab,
-            b_len,
+            b_tab.len(),
             dpl,
             NB_MODS - nb_mods,
             nb_mods,
         );
-        for j in 0..nb_mods {
-            let off = fft_len * j;
-            let mut b2s = buf2[off..off + fft_len].to_vec();
-            ntt_conv(
-                s,
-                &mut buf1[off..off + fft_len],
-                &mut b2s,
-                fft_len_log2 as usize,
-                fft_len_log2 as usize,
-                j + NB_MODS - nb_mods,
-            );
-        }
-    } else {
-        let mut buf2 = vec![0_u64; fft_len];
-        for j in 0..nb_mods {
+        buf2
+    };
+    for j in 0..nb_mods {
+        let ptr = if reduced_mem {
             limb_to_ntt(
                 s,
                 &mut buf2,
                 fft_len,
                 b_tab,
-                b_len,
+                b_tab.len(),
                 dpl,
                 NB_MODS - nb_mods + j,
                 1,
             );
-            let off = fft_len * j;
-            let mut b2c = buf2.clone();
-            ntt_conv(
-                s,
-                &mut buf1[off..off + fft_len],
-                &mut b2c,
-                fft_len_log2 as usize,
-                fft_len_log2 as usize,
-                j + NB_MODS - nb_mods,
-            );
-        }
+            &mut buf2[..]
+        } else {
+            &mut buf2[fft_len * j..fft_len * (j + 1)]
+        };
+        let m_idx = j + NB_MODS - nb_mods;
+        ntt_conv(
+            s,
+            &mut buf1[fft_len * j..fft_len * (j + 1)],
+            ptr,
+            fft_len_log2,
+            fft_len_log2,
+            m_idx,
+        );
     }
-    let mut result = vec![0_u64; len];
-    ntt_to_limb(
-        s,
-        &mut result,
-        len,
-        &buf1,
-        fft_len_log2 as usize,
-        dpl,
-        nb_mods,
-    );
-    result
+    (buf1, dpl, nb_mods, fft_len_log2)
+}
+
+/// libbf's `fft_mul` with `FFT_MUL_R_NORESIZE`: writes the product into
+/// `result`, which has exactly `a_tab.len() + b_tab.len()` limbs.
+fn fft_mul(s: &mut BFNTTState, result: &mut [u64], a_tab: &[u64], b_tab: &[u64]) {
+    let (buf1, dpl, nb_mods, fft_len_log2) = fft_mul_ntt(s, a_tab, b_tab);
+    ntt_to_limb(s, result, result.len(), &buf1, fft_len_log2, dpl, nb_mods);
 }
 
 super::cache::cache_slot!(NTT_STATE: BFNTTState);
@@ -740,110 +696,32 @@ pub(crate) fn fft_clear_cache() {
     super::cache::clear(&NTT_STATE);
 }
 
-pub(crate) fn mp_mul(op1: &[u64], op1_size: usize, op2: &[u64], op2_size: usize) -> Vec<u64> {
-    if op1_size == 0 || op2_size == 0 {
-        return Vec::new();
-    }
-    let (a, b) = if op1_size >= op2_size {
-        (&op1[..op1_size], &op2[..op2_size])
+/// libbf's `mp_mul`: `result` = `op1` * `op2`, where `result` has exactly
+/// `op1.len() + op2.len()` limbs.
+pub(crate) fn mp_mul(result: &mut [u64], op1: &[u64], op2: &[u64]) {
+    assert_eq!(result.len(), op1.len() + op2.len());
+    if op1.len().min(op2.len()) >= FFT_MUL_THRESHOLD {
+        with_ntt_state(|s| fft_mul(s, result, op1, op2));
     } else {
-        (&op2[..op2_size], &op1[..op1_size])
-    };
-    if b.len() == 1 {
-        let multiplier = b[0];
-        let mut result = vec![0_u64; a.len() + 1];
-        let mut carry = 0_u128;
-        for (i, &v) in a.iter().enumerate() {
-            let product = v as u128 * multiplier as u128 + carry;
-            result[i] = product as u64;
-            carry = product >> 64;
-        }
-        result[a.len()] = carry as u64;
-        trim_limbs(&mut result);
-        return result;
+        mp_mul_basecase(result, op1, op2);
     }
+}
+
+/// The product of `bf_mul`: `out` = `a` * `b` with `a.len() >= b.len()`,
+/// resizing `out` to `a.len() + b.len()` limbs.
+pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    debug_assert!(a.len() >= b.len() && !b.is_empty());
+    let len = a.len() + b.len();
     if b.len() >= FFT_MUL_THRESHOLD {
-        let mut result = with_ntt_state(|s| fft_mul(s, a, a.len(), b, b.len()));
-        trim_limbs(&mut result);
-        result
-    } else {
-        let mut result = vec![0_u64; a.len() + b.len()];
-        mp_mul_basecase_abs(&mut result, a, b);
-        trim_limbs(&mut result);
-        result
-    }
-}
-
-/// Multiply `op1 * op2` into `out`, reusing `out`'s allocation when possible.
-/// `out` must not alias the inputs. The result is not trimmed; the caller is
-/// expected to normalize (mirrors C `bf_mul` writing into `r->tab`).
-pub(crate) fn mp_mul_into_vec(out: &mut Vec<u64>, op1: &[u64], op2: &[u64]) {
-    debug_assert!(!op1.is_empty() && !op2.is_empty());
-    let (a, b) = if op1.len() >= op2.len() {
-        (op1, op2)
-    } else {
-        (op2, op1)
-    };
-    if b.len() == 1 {
-        let multiplier = b[0];
-        out.clear();
-        out.resize(a.len() + 1, 0);
-        let mut carry = 0_u128;
-        for (i, &v) in a.iter().enumerate() {
-            let product = v as u128 * multiplier as u128 + carry;
-            out[i] = product as u64;
-            carry = product >> 64;
-        }
-        out[a.len()] = carry as u64;
-    } else if b.len() >= FFT_MUL_THRESHOLD {
-        *out = with_ntt_state(|s| fft_mul(s, a, a.len(), b, b.len()));
+        // As `fft_mul` without flags: free the result first and allocate it
+        // once the transforms are done.
+        *out = Vec::new();
+        let (buf1, dpl, nb_mods, fft_len_log2) = with_ntt_state(|s| fft_mul_ntt(s, a, b));
+        out.resize(len, 0);
+        with_ntt_state(|s| ntt_to_limb(s, out, len, &buf1, fft_len_log2, dpl, nb_mods));
     } else {
         out.clear();
-        out.resize(a.len() + b.len(), 0);
-        mp_mul_basecase_abs(out, a, b);
-    }
-}
-
-pub(crate) fn mp_mul_into(result: &mut [u64], op1: &[u64], op2: &[u64]) {
-    if op1.is_empty() || op2.is_empty() {
-        for v in result.iter_mut() {
-            *v = 0;
-        }
-        return;
-    }
-    let (a, b) = if op1.len() >= op2.len() {
-        (op1, op2)
-    } else {
-        (op2, op1)
-    };
-    // Fast path: multiply directly into the destination without a temporary
-    // (mirrors C mp_mul writing into the caller's buffer).
-    if result.len() >= a.len() + b.len() && b.len() < FFT_MUL_THRESHOLD {
-        let (dst, rest) = result.split_at_mut(a.len() + b.len());
-        for v in rest.iter_mut() {
-            *v = 0;
-        }
-        if b.len() == 1 {
-            let multiplier = b[0];
-            let mut carry = 0_u128;
-            for (i, &v) in a.iter().enumerate() {
-                let product = v as u128 * multiplier as u128 + carry;
-                dst[i] = product as u64;
-                carry = product >> 64;
-            }
-            dst[a.len()] = carry as u64;
-        } else {
-            for v in dst.iter_mut() {
-                *v = 0;
-            }
-            mp_mul_basecase_abs(dst, a, b);
-        }
-        return;
-    }
-    let product = mp_mul(a, a.len(), b, b.len());
-    let copy_len = product.len().min(result.len());
-    result[..copy_len].copy_from_slice(&product[..copy_len]);
-    for v in &mut result[copy_len..] {
-        *v = 0;
+        out.resize(len, 0);
+        mp_mul_basecase(out, a, b);
     }
 }

@@ -44,6 +44,25 @@ fn mp_shr(tab_r: &mut [u64], tab: &[u64], n: usize, shift: u32, high: u64) -> u6
     l & ((1_u64 << shift) - 1)
 }
 
+/// `tabr[..n]` = `taba[..n]` * `b` + `l`; returns the high limb.
+fn mp_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64, mut l: u64) -> u64 {
+    for i in 0..n {
+        let t = u128::from(taba[i]) * u128::from(b) + u128::from(l);
+        tabr[i] = t as u64;
+        l = (t >> 64) as u64;
+    }
+    l
+}
+
+/// `result` = `op1` * `op2` by schoolbook multiplication.
+pub(crate) fn mp_mul_basecase(result: &mut [u64], op1: &[u64], op2: &[u64]) {
+    let op1_size = op1.len();
+    result[op1_size] = mp_mul1(result, op1, op1_size, op2[0], 0);
+    for i in 1..op2.len() {
+        result[i + op1_size] = mp_add_mul1(&mut result[i..], op1, op1_size, op2[i]);
+    }
+}
+
 fn mp_add_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     let mut l = 0_u64;
     for i in 0..n {
@@ -262,7 +281,7 @@ fn mp_divnorm_large(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[u64],
     // Q = A * B^-1, using the top n+1 limbs of A (na >= n+1 since nb >= 2)
     let mut prod = vec![0_u64; 2 * (n + 1)];
     let a_start = na - (n + 1);
-    super::ntt::mp_mul_into(
+    super::ntt::mp_mul(
         &mut prod,
         &tabb_inv[..n + 1],
         &taba[a_start..a_start + n + 1],
@@ -272,7 +291,7 @@ fn mp_divnorm_large(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[u64],
     tabq[..=nq].copy_from_slice(&prod[q_start..q_start + nq + 1]);
 
     let mut bq = vec![0_u64; na + 1];
-    super::ntt::mp_mul_into(&mut bq, &tabq[..nq + 1], &tabb[..nb]);
+    super::ntt::mp_mul(&mut bq, &tabq[..nq + 1], &tabb[..nb]);
     mp_sub_inplace(taba, &bq, nb + 1, 0);
 
     loop {
@@ -311,7 +330,7 @@ fn mp_recip_internal(tabr: &mut [u64], taba: &[u64], n: usize) {
     mp_recip_internal(&mut tabr[l..], &taba[l..], h);
 
     let mut tabt = vec![0_u64; n + h + 1];
-    super::ntt::mp_mul_into(&mut tabt, &taba[..n], &tabr[l..l + h + 1]);
+    super::ntt::mp_mul(&mut tabt, &taba[..n], &tabr[l..l + h + 1]);
 
     while tabt[n + h] != 0 {
         mp_sub_ui(&mut tabr[l..], 1, h + 1);
@@ -323,7 +342,7 @@ fn mp_recip_internal(tabr: &mut [u64], taba: &[u64], n: usize) {
     tabt[n + h] = tabt[n + h].wrapping_add(1);
 
     let mut tabu = vec![0_u64; n + 2 * h - l + 2];
-    super::ntt::mp_mul_into(&mut tabu, &tabt[l..n + h + 1], &tabr[l..l + h + 1]);
+    super::ntt::mp_mul(&mut tabu, &tabt[l..n + h + 1], &tabr[l..l + h + 1]);
 
     let k = 2 * h - l;
     tabr[..l].copy_from_slice(&tabu[k..k + l]);
@@ -463,7 +482,7 @@ pub(crate) fn mp_sqrtrem_rec(
         qh
     } else {
         let (taba_lo, taba_hi) = taba.split_at_mut(n);
-        super::ntt::mp_mul_into(&mut taba_hi[..2 * l], &tabs[..l], &tabs[..l]);
+        super::ntt::mp_mul(&mut taba_hi[..2 * l], &tabs[..l], &tabs[..l]);
         mp_sub_inplace(&mut taba_lo[..2 * l], &taba_hi[..2 * l], 2 * l, 0)
     };
     rh = rh.wrapping_sub(mp_sub_ui(&mut taba[2 * l..], c, n - 2 * l));
