@@ -260,7 +260,7 @@ impl BigFloat {
             Rounding::Faithful => DivRemMode::Euclidean,
         };
         let (q, r, _status) = self.div_rem_status(rhs, format, rnd_mode_div);
-        (q.int_mod_u64() as i64, r)
+        (q.get_int64_wrapping().unwrap_or(0), r)
     }
 
     /// Computes the constant pi to the precision specified in `format`.
@@ -1194,7 +1194,7 @@ fn check_exact_power2n(x: &BigFloat, n: i64) -> Option<BigFloat> {
     let mut t = x.clone();
     t.exp -= e;
     // Every odd perfect square is 1 modulo 8.
-    if t.int_mod_u64() & 7 != 1 {
+    if t.get_int64_wrapping().unwrap() & 7 != 1 {
         return None;
     }
     let one = BigFloat::from_i64(1);
@@ -1348,22 +1348,7 @@ fn const_pi_internal(prec: u64) -> BigFloat {
 
 /// `bf_get_limb(.., 0)`: the integer part truncated toward zero, saturating.
 fn get_limb(a: &BigFloat) -> i64 {
-    if !a.is_finite() || a.exp <= 0 || a.is_zero() {
-        return 0;
-    }
-    let top = *a.limbs.last().unwrap();
-    if a.exp <= 63 {
-        let v = (top >> (64 - a.exp)) as i64;
-        if a.sign.is_negative() {
-            -v
-        } else {
-            v
-        }
-    } else if a.sign.is_negative() {
-        i64::MIN
-    } else {
-        i64::MAX
-    }
+    a.get_int64_status().0
 }
 
 fn exp_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {

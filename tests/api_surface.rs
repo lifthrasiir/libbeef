@@ -194,11 +194,12 @@ fn get_int64_is_exact_beyond_f64_mantissa() {
     );
     assert_eq!(pow2(10_000).get_int64(), None);
     assert_eq!(pow2(10_000).get_uint64(), None);
-    // Not an integer, even though the integer part does not fit in f64.
+    // Truncated toward zero as in libbf, even when the integer part does not
+    // fit in f64.
     let half = BigFloat::from_f64(0.5);
-    assert_eq!(pow2(60).add(&half, exact).get_int64(), None);
-    assert_eq!(half.get_int64(), None);
-    assert_eq!(BigFloat::from_f64(-2.5).get_int64(), None);
+    assert_eq!(pow2(60).add(&half, exact).get_int64(), Some(1 << 60));
+    assert_eq!(half.get_int64(), Some(0));
+    assert_eq!(BigFloat::from_f64(-2.5).get_int64(), Some(-2));
 }
 
 #[test]

@@ -884,7 +884,7 @@ impl BigFloat {
                 b_half.exp -= 1;
                 let cmp = r.cmp_abs(&b_half);
                 // The units bit of `q` (not the lowest bit of its lowest limb).
-                let q_low_bit = q.int_mod_u64() & 1 != 0;
+                let q_low_bit = q.get_int64_wrapping().unwrap() & 1 != 0;
                 if cmp == Ordering::Greater
                     || (cmp == Ordering::Equal && (mode == DivRemMode::NearestAway || q_low_bit))
                 {
@@ -915,7 +915,7 @@ impl BigFloat {
     ) -> (i64, Self, Status) {
         let (q, r, status) = self.div_rem_status(rhs, format, mode);
         // `bf_get_limb(.., BF_GET_INT_MOD)`: the low 64 bits in two's complement.
-        (q.int_mod_u64() as i64, r, status)
+        (q.get_int64_wrapping().unwrap_or(0), r, status)
     }
 
     /// Bitwise OR of `self` and `rhs`. Returns the status flags as well.
@@ -1066,60 +1066,123 @@ impl BigFloat {
         (root, rem, status)
     }
 
-    /// Attempts to convert this value to an `i64`, returning `None` if the value
-    /// is not an integer or is out of range.
-    /// Corresponds to `bf_get_int64` in libbf.
+    /// Converts this value to an `i32`, truncating toward zero, or returns
+    /// `None` if it is NaN or out of range.
+    /// Corresponds to `bf_get_int32(.., 0)` in libbf.
+    pub fn get_int32(&self) -> Option<i32> {
+        status_to_option(self.get_int32_status())
+    }
+
+    /// Converts this value to an `i32` like [`get_int32`](Self::get_int32),
+    /// returning a saturated value (`i32::MAX` for NaN) and `INVALID_OP`
+    /// instead of `None`. Corresponds to `bf_get_int32(.., 0)` in libbf.
+    pub fn get_int32_status(&self) -> (i32, Status) {
+        let (v, status) = self.get_int_status(32, false);
+        (v as i32, status)
+    }
+
+    /// Converts the integer part of this value (truncated toward zero) to an
+    /// `i32` modulo 2^32, or returns `None` if it is NaN or infinite.
+    /// Corresponds to `bf_get_int32(.., BF_GET_INT_MOD)` in libbf.
+    pub fn get_int32_wrapping(&self) -> Option<i32> {
+        status_to_option(self.get_int_status(32, true)).map(|v| v as i32)
+    }
+
+    /// Converts this value to an `i64`, truncating toward zero, or returns
+    /// `None` if it is NaN or out of range.
+    /// Corresponds to `bf_get_int64(.., 0)` in libbf.
     pub fn get_int64(&self) -> Option<i64> {
-        if self.is_zero() {
-            return Some(0);
-        }
-        if !self.is_finite() || self.exp > 64 {
-            return None;
-        }
-        let magnitude = match self.to_abs_int_limbs()?.as_slice() {
-            [] => 0,
-            [lo] => *lo,
-            _ => return None,
+        status_to_option(self.get_int64_status())
+    }
+
+    /// Converts this value to an `i64` like [`get_int64`](Self::get_int64),
+    /// returning a saturated value (`i64::MAX` for NaN) and `INVALID_OP`
+    /// instead of `None`. Corresponds to `bf_get_int64(.., 0)` in libbf.
+    pub fn get_int64_status(&self) -> (i64, Status) {
+        let (v, status) = self.get_int_status(64, false);
+        (v as i64, status)
+    }
+
+    /// Converts the integer part of this value (truncated toward zero) to an
+    /// `i64` modulo 2^64, or returns `None` if it is NaN or infinite.
+    /// Corresponds to `bf_get_int64(.., BF_GET_INT_MOD)` in libbf.
+    pub fn get_int64_wrapping(&self) -> Option<i64> {
+        status_to_option(self.get_int_status(64, true)).map(|v| v as i64)
+    }
+
+    /// `bf_get_int32` and `bf_get_int64` for `bits` = 32 and 64. The result is
+    /// truncated to `bits` bits by the caller.
+    fn get_int_status(&self, bits: i64, wrapping: bool) -> (u64, Status) {
+        let max = (1_u64 << (bits - 1)) - 1;
+        let negate = |v: u64| {
+            if self.sign.is_negative() {
+                v.wrapping_neg()
+            } else {
+                v
+            }
         };
-        if self.sign.is_negative() {
-            0i64.checked_sub_unsigned(magnitude)
+        let top = || self.limbs[self.limbs.len() - 1];
+        if !self.is_finite() {
+            let v = if wrapping {
+                0
+            } else if self.is_infinite() {
+                max + u64::from(self.sign.is_negative())
+            } else {
+                max
+            };
+            (v, Status::INVALID_OP)
+        } else if self.is_zero() || self.exp <= 0 {
+            (0, Status::empty())
+        } else if self.exp < bits {
+            (negate(top() >> (64 - self.exp)), Status::empty())
+        } else if !wrapping {
+            if self.sign.is_negative() {
+                let v = max + 1;
+                let exact = self.exp == bits && top() >> (64 - bits) == v;
+                (
+                    v,
+                    if exact {
+                        Status::empty()
+                    } else {
+                        Status::INVALID_OP
+                    },
+                )
+            } else {
+                (max, Status::INVALID_OP)
+            }
         } else {
-            i64::try_from(magnitude).ok()
+            let total_bits = (self.limbs.len() as i64) * 64;
+            let v = get_bits_abs(&self.limbs, total_bits - self.exp);
+            (negate(v), Status::empty())
         }
     }
 
-    /// Returns the integer part of this value modulo 2^64, in two's complement
-    /// for negative values. Non-finite values give 0.
-    /// Corresponds to `bf_get_limb(.., BF_GET_INT_MOD)` in libbf.
-    pub(crate) fn int_mod_u64(&self) -> u64 {
-        if self.is_zero() || !self.is_finite() || self.exp <= 0 {
-            return 0;
-        }
-        // Bit 0 of the integer part sits at mantissa bit `total_bits - exp`.
-        let total_bits = (self.limbs.len() as i64) * 64;
-        let v = get_bits_abs(&self.limbs, total_bits - self.exp);
-        if self.sign.is_negative() {
-            v.wrapping_neg()
-        } else {
-            v
-        }
-    }
-
-    /// Attempts to convert this value to a `u64`, returning `None` if the value
-    /// is not a non-negative integer or is out of range.
+    /// Converts this value to a `u64`, truncating toward zero, or returns
+    /// `None` if it is NaN, at most -1 or out of range.
     /// Corresponds to `bf_get_uint64` in libbf.
     pub fn get_uint64(&self) -> Option<u64> {
-        if self.is_zero() {
-            return Some(0);
+        status_to_option(self.get_uint64_status())
+    }
+
+    /// Converts this value to a `u64` like [`get_uint64`](Self::get_uint64),
+    /// returning a saturated value (`u64::MAX` for NaN, 0 for negative
+    /// values) and `INVALID_OP` instead of `None`.
+    /// Corresponds to `bf_get_uint64` in libbf.
+    pub fn get_uint64_status(&self) -> (u64, Status) {
+        if self.is_nan() {
+            (u64::MAX, Status::INVALID_OP)
+        } else if self.is_zero() || self.exp <= 0 {
+            (0, Status::empty())
+        } else if self.sign.is_negative() {
+            (0, Status::INVALID_OP)
+        } else if self.exp <= 64 {
+            (
+                self.limbs[self.limbs.len() - 1] >> (64 - self.exp),
+                Status::empty(),
+            )
+        } else {
+            (u64::MAX, Status::INVALID_OP)
         }
-        if !self.is_finite() || self.sign.is_negative() || self.exp > 64 {
-            return None;
-        }
-        let abs_limbs = self.to_abs_int_limbs()?;
-        if abs_limbs.len() > 1 {
-            return None;
-        }
-        abs_limbs.first().copied().or(Some(0))
     }
 
     /// Computes the square root of this value, rounded to `format`.
@@ -2232,6 +2295,10 @@ fn bf_div_finite_into(
     r.normalize_and_round_mut(format)
 }
 
+fn status_to_option<T>((v, status): (T, Status)) -> Option<T> {
+    status.is_empty().then_some(v)
+}
+
 fn get_limbz_abs(limbs: &[u64], idx: i64) -> u64 {
     if idx < 0 {
         0
@@ -2320,7 +2387,7 @@ pub(crate) fn pow_integer_status(
 ) -> (BigFloat, Status) {
     if !exponent.sign.is_negative() && exponent.limbs.len() <= 1 {
         let exp_val = exponent.limbs.first().copied().unwrap_or(0);
-        if let Some(base_val) = base.get_uint64() {
+        if let (true, Some(base_val)) = (base.is_integer(), base.get_uint64()) {
             if base_val == 10 && (exp_val as usize) < SMALL_POW10_TABLE.len() {
                 let result = BigFloat::from_u64(SMALL_POW10_TABLE[exp_val as usize]);
                 return result.round_status_owned(format);
