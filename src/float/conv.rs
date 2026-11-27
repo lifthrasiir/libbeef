@@ -66,38 +66,6 @@ fn digit_char(v: u8) -> u8 {
     }
 }
 
-fn bf_pow_ui(base: &BigFloat, exp: u64, prec: u64, rounding: Rounding) -> (BigFloat, Status) {
-    if exp == 0 {
-        return (BigFloat::from_u64(1), Status::empty());
-    }
-    // libbf passes `BF_FLAG_EXT_EXP` whenever the precision is finite.
-    let fmt = BigFormat {
-        precision: Precision::Bits(prec),
-        rounding,
-        ..BigFormat::INTERNAL_EXT
-    };
-    let inf = BigFormat {
-        precision: Precision::Infinite,
-        ..BigFormat::INTERNAL
-    };
-    let actual_fmt = if prec == u64::MAX { inf } else { fmt };
-
-    let mut r = base.clone();
-    let mut status = Status::empty();
-    let n_bits = 64 - exp.leading_zeros();
-    for i in (0..n_bits - 1).rev() {
-        let (sq, st) = r.sqr_status(actual_fmt);
-        r = sq;
-        status |= st;
-        if (exp >> i) & 1 != 0 {
-            let (m, st) = r.mul_status(base, actual_fmt);
-            r = m;
-            status |= st;
-        }
-    }
-    (r, status)
-}
-
 fn bf_pow_ui_ui(a: u64, b: u64, prec: u64, rounding: Rounding) -> (BigFloat, Status) {
     if a == 10 && b <= 19 {
         static POW10: [u64; 20] = [
@@ -124,8 +92,17 @@ fn bf_pow_ui_ui(a: u64, b: u64, prec: u64, rounding: Rounding) -> (BigFloat, Sta
         ];
         return (BigFloat::from_u64(POW10[b as usize]), Status::empty());
     }
-    let base = BigFloat::from_u64(a);
-    bf_pow_ui(&base, b, prec, rounding)
+    // libbf passes `BF_FLAG_EXT_EXP` whenever the precision is finite.
+    let format = BigFormat {
+        precision: Precision::Bits(prec),
+        rounding,
+        ..if prec == BF_PREC_INF {
+            BigFormat::INTERNAL
+        } else {
+            BigFormat::INTERNAL_EXT
+        }
+    };
+    super::bf_pow_ui(&BigFloat::from_u64(a), b, format)
 }
 
 fn bf_integer_from_radix_rec(
@@ -151,7 +128,7 @@ fn bf_integer_from_radix_rec(
         pow_tab.resize(level as usize + 1, BigFloat::new());
     }
     if pow_tab[level as usize].is_zero() && pow_tab[level as usize].limbs().is_empty() {
-        pow_tab[level as usize] = bf_pow_ui_ui(radixl, n2, u64::MAX, Rounding::TowardZero).0;
+        pow_tab[level as usize] = bf_pow_ui_ui(radixl, n2, BF_PREC_INF, Rounding::TowardZero).0;
     }
     let b = pow_tab[level as usize].clone();
 
@@ -211,7 +188,7 @@ fn bf_integer_to_radix_rec(
     }
 
     if pow_tab[level as usize].0.is_zero() {
-        let b = bf_pow_ui_ui(radixl, n2, u64::MAX, Rounding::TowardZero).0;
+        let b = bf_pow_ui_ui(radixl, n2, BF_PREC_INF, Rounding::TowardZero).0;
         let one = BigFloat::from_u64(1);
         let b_inv_prec = (n2 + 1) * radixl_bits as u64 + 2;
         let b_inv = one.div(
@@ -313,7 +290,7 @@ fn bf_mul_pow_radix(
     if prec == BF_PREC_INF {
         // Infinite precision is only meaningful if the result is known to be
         // exact; a division that is not reports INEXACT.
-        let (b, ret) = bf_pow_ui_ui(radix as u64, e, u64::MAX, Rounding::NearestEven);
+        let (b, ret) = bf_pow_ui_ui(radix as u64, e, BF_PREC_INF, Rounding::NearestEven);
         let inf = BigFormat {
             precision: Precision::Infinite,
             ..BigFormat::INTERNAL
@@ -433,7 +410,7 @@ fn bf_convert_to_radix(
             return (r, e);
         }
 
-        let bound = bf_pow_ui_ui(radix as u64, p, u64::MAX, Rounding::TowardZero).0;
+        let bound = bf_pow_ui_ui(radix as u64, p, BF_PREC_INF, Rounding::TowardZero).0;
         if r.cmp_abs(&bound) == core::cmp::Ordering::Less {
             return (r, e);
         }

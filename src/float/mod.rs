@@ -1461,42 +1461,6 @@ impl BigFloat {
         Self { sign, exp, limbs }
     }
 
-    pub(crate) fn to_signed_int_limbs(&self) -> Option<SignedInt> {
-        let magnitude = self.to_abs_int_limbs()?;
-        Some(SignedInt {
-            sign: if magnitude.is_empty() {
-                Sign::Positive
-            } else {
-                self.sign
-            },
-            limbs: magnitude,
-        })
-    }
-
-    fn to_abs_int_limbs(&self) -> Option<Vec<u64>> {
-        if self.is_zero() {
-            return Some(Vec::new());
-        }
-        if !self.is_finite() || self.exp < 0 || self.limbs.is_empty() {
-            return None;
-        }
-
-        let total_bits = (self.limbs.len() as i64) * 64;
-        let shift = total_bits - self.exp;
-        let mut limbs = self.limbs.clone();
-
-        if shift > 0 {
-            if !shr_limbs_exact(&mut limbs, shift as u32) {
-                return None;
-            }
-        } else if shift < 0 {
-            shl_limbs(&mut limbs, (-shift) as u32);
-        }
-
-        trim_limbs(&mut limbs);
-        Some(limbs)
-    }
-
     fn from_abs_int_limbs(limbs: Vec<u64>, sign: Sign) -> Self {
         Self::from_abs_int_limbs_scaled(limbs, sign, 0)
     }
@@ -1644,12 +1608,6 @@ impl BigFloat {
         };
         (f64::from_bits(bits), status)
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedInt {
-    pub(crate) sign: Sign,
-    pub(crate) limbs: Vec<u64>,
 }
 
 /// In-place rounding, equivalent to libbf's `__bf_round`.
@@ -2369,63 +2327,21 @@ fn exp_range_from_format(format: &BigFormat) -> (i64, i64) {
     (-e_range + 3, e_range)
 }
 
-const SMALL_POW10_TABLE: [u64; 20] = {
-    let mut table = [0_u64; 20];
-    table[0] = 1;
-    let mut i = 1;
-    while i < 20 {
-        table[i] = table[i - 1] * 10;
-        i += 1;
+/// `bf_pow_ui`: `a^b` by left-to-right binary exponentiation, rounding every
+/// product to `format`.
+pub(crate) fn bf_pow_ui(a: &BigFloat, b: u64, format: BigFormat) -> (BigFloat, Status) {
+    if b == 0 {
+        return (BigFloat::from_u64(1), Status::empty());
     }
-    table
-};
-
-pub(crate) fn pow_integer_status(
-    base: &BigFloat,
-    exponent: &SignedInt,
-    format: BigFormat,
-) -> (BigFloat, Status) {
-    if !exponent.sign.is_negative() && exponent.limbs.len() <= 1 {
-        let exp_val = exponent.limbs.first().copied().unwrap_or(0);
-        if let (true, Some(base_val)) = (base.is_integer(), base.get_uint64()) {
-            if base_val == 10 && (exp_val as usize) < SMALL_POW10_TABLE.len() {
-                let result = BigFloat::from_u64(SMALL_POW10_TABLE[exp_val as usize]);
-                return result.round_status_owned(format);
-            }
-        }
-    }
-
-    let exact = BigFormat {
-        precision: Precision::Infinite,
-        ..format
-    };
-    let mut result = BigFloat::from_i64(1);
-    let mut factor = base.clone();
+    let mut r = a.clone();
     let mut status = Status::empty();
-    let exp_bits = abs_bit_len(&exponent.limbs);
-
-    for bit in 0..exp_bits {
-        if get_abs_bit(&exponent.limbs, bit) {
-            let (next, mul_status) = result.mul_status(&factor, exact);
-            result = next;
-            status |= mul_status;
-        }
-        if bit + 1 != exp_bits {
-            let (next, mul_status) = factor.mul_status(&factor, exact);
-            factor = next;
-            status |= mul_status;
+    for i in (0..63 - b.leading_zeros()).rev() {
+        status |= r.sqr_assign(format);
+        if (b >> i) & 1 != 0 {
+            status |= r.mul_assign(a, format);
         }
     }
-
-    if exponent.sign.is_negative() && !exponent.limbs.is_empty() {
-        let (reciprocal, div_status) = BigFloat::from_i64(1).div_status(&result, format);
-        status |= div_status;
-        (reciprocal, status)
-    } else {
-        let (rounded, round_status) = result.round_status_owned(format);
-        status |= round_status;
-        (rounded, status)
-    }
+    (r, status)
 }
 
 /// Direct logic op on BigFloat values, mirroring libbf's `bf_logic_op`.
@@ -2878,37 +2794,6 @@ fn shl_limbs(limbs: &mut Vec<u64>, shift: u32) {
             limbs.push(carry);
         }
     }
-}
-
-fn shr_limbs_exact(limbs: &mut Vec<u64>, shift: u32) -> bool {
-    if limbs.is_empty() || shift == 0 {
-        return true;
-    }
-    let word_shift = (shift / 64) as usize;
-    let bit_shift = shift % 64;
-    if word_shift >= limbs.len() {
-        let exact = limbs.iter().all(|&limb| limb == 0);
-        limbs.clear();
-        return exact;
-    }
-    if limbs[..word_shift].iter().any(|&limb| limb != 0) {
-        return false;
-    }
-    limbs.drain(..word_shift);
-    if bit_shift != 0 {
-        let mask = (1_u64 << bit_shift) - 1;
-        if limbs.first().is_some_and(|limb| limb & mask != 0) {
-            return false;
-        }
-        let mut carry = 0_u64;
-        for limb in limbs.iter_mut().rev() {
-            let next = *limb << (64 - bit_shift);
-            *limb = (*limb >> bit_shift) | carry;
-            carry = next;
-        }
-    }
-    trim_limbs(limbs);
-    true
 }
 
 #[inline]
@@ -4031,12 +3916,7 @@ impl Integer {
         if exp == 0 {
             return Self::from_i64(1);
         }
-        let exponent = SignedInt {
-            sign: Sign::Positive,
-            limbs: alloc::vec![exp],
-        };
-        let (result, _status) = pow_integer_status(&self.0, &exponent, Self::inf_format());
-        Self(result)
+        Self(bf_pow_ui(&self.0, exp, Self::inf_format()).0)
     }
 
     /// Compares two integers, returning `None` only if either is NaN

@@ -1,3 +1,5 @@
+use core::cmp::Ordering;
+
 use crate::format::{BigFormat, Precision, Rounding};
 use crate::status::Status;
 
@@ -787,60 +789,7 @@ impl BigFloat {
     /// `exp(rhs * log(self))`. Integer exponents use direct exponentiation.
     /// Uses Ziv's rounding technique for correct rounding.
     pub fn pow_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
-        if rhs.is_zero() {
-            return (Self::from_i64(1), Status::empty());
-        }
-        if self.is_nan() || rhs.is_nan() {
-            if rhs.is_nan()
-                && !self.is_nan()
-                && self.cmp_abs(&Self::from_i64(1)) == core::cmp::Ordering::Equal
-                && !self.sign.is_negative()
-            {
-                return (Self::from_i64(1), Status::empty());
-            }
-            return (Self::nan(), Status::empty());
-        }
-
-        if self.is_zero() || self.is_infinite() || rhs.is_infinite() {
-            return self.pow_special_cases(rhs, format);
-        }
-
-        let precision = match format.precision.finite() {
-            Some(bits) => bits,
-            None => {
-                if rhs.sign.is_negative() {
-                    // libbf only accepts infinite precision for `y >= 0`.
-                    // Exact negative integer powers are an extension.
-                    return match rhs.to_signed_int_limbs() {
-                        Some(exponent) => super::pow_integer_status(self, &exponent, format),
-                        None => (Self::nan(), Status::INVALID_OP),
-                    };
-                }
-                crate::format::BF_PREC_INF
-            }
-        };
-
-        let y_emin = rhs.get_exp_min();
-        if self.sign.is_negative() && y_emin < 0 {
-            return (Self::nan(), Status::INVALID_OP);
-        }
-        // The result is negative iff x < 0 and y is an odd integer.
-        let r_sign = self.sign.is_negative() && y_emin == 0;
-        let mut adjusted_format = format;
-        if r_sign {
-            adjusted_format.rounding = match adjusted_format.rounding {
-                Rounding::TowardNegative => Rounding::TowardPositive,
-                Rounding::TowardPositive => Rounding::TowardNegative,
-                other => other,
-            };
-        }
-
-        let (mut result, status) = pow_positive(&self.abs(), rhs, precision, adjusted_format);
-        if r_sign && !result.is_nan() {
-            result.sign = Sign::Negative;
-        }
-        (result, status)
+        bf_pow(self, rhs, format, false)
     }
 
     /// Computes `self` raised to the power `rhs`.
@@ -860,57 +809,17 @@ impl BigFloat {
         self.pow_status(rhs, format).0
     }
 
-    fn pow_special_cases(&self, rhs: &Self, _format: BigFormat) -> (Self, Status) {
-        let one = Self::from_i64(1);
-        if self.cmp_abs(&one) == core::cmp::Ordering::Equal && !self.sign.is_negative() {
-            return (one, Status::empty());
-        }
-        if rhs.is_infinite() {
-            let cmp = self.cmp_abs(&one);
-            if cmp == core::cmp::Ordering::Equal && !self.sign.is_negative() {
-                return (one, Status::empty());
-            }
-            if self.sign.is_negative() && self.cmp_abs(&one) == core::cmp::Ordering::Equal {
-                return (one, Status::empty());
-            }
-            if rhs.sign.is_negative() == (cmp == core::cmp::Ordering::Greater) {
-                return (Self::zero(Sign::Positive), Status::empty());
-            } else {
-                return (Self::infinity(Sign::Positive), Status::empty());
-            }
-        }
+    /// Like [`pow_status`](Self::pow_status) with the conventions of
+    /// JavaScript's `Math.pow`: `(+-1)^(+-inf)` and `1^NaN` are NaN.
+    /// Corresponds to `bf_pow` in libbf with `BF_POW_JS_QUIRKS`.
+    pub fn pow_js_quirks_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
+        bf_pow(self, rhs, format, true)
+    }
 
-        let y_emin = rhs.get_exp_min();
-        let y_is_odd = y_emin == 0;
-
-        if self.is_infinite() {
-            if rhs.sign.is_negative() {
-                return (
-                    Self::zero(Sign::from_negative(y_is_odd && self.sign.is_negative())),
-                    Status::empty(),
-                );
-            } else {
-                return (
-                    Self::infinity(Sign::from_negative(y_is_odd && self.sign.is_negative())),
-                    Status::empty(),
-                );
-            }
-        }
-
-        if self.is_zero() {
-            if rhs.sign.is_negative() {
-                let result =
-                    Self::infinity(Sign::from_negative(y_is_odd && self.sign.is_negative()));
-                return (result, Status::DIVIDE_ZERO);
-            } else {
-                return (
-                    Self::zero(Sign::from_negative(y_is_odd && self.sign.is_negative())),
-                    Status::empty(),
-                );
-            }
-        }
-
-        (Self::nan(), Status::INVALID_OP)
+    /// Like [`pow`](Self::pow) with the conventions of JavaScript's
+    /// `Math.pow`. See [`pow_js_quirks_status`](Self::pow_js_quirks_status).
+    pub fn pow_js_quirks(&self, rhs: &Self, format: BigFormat) -> Self {
+        self.pow_js_quirks_status(rhs, format).0
     }
 
     fn get_exp_min(&self) -> i64 {
@@ -968,6 +877,15 @@ fn fmt_faithful_ext(prec: u64) -> BigFormat {
         precision: Precision::Bits(prec),
         rounding: Rounding::Faithful,
         ..BigFormat::INTERNAL_EXT
+    }
+}
+
+/// Infinite precision with `rounding` and the default exponent range.
+fn fmt_dir_inf(rounding: Rounding) -> BigFormat {
+    BigFormat {
+        precision: Precision::Infinite,
+        rounding,
+        ..BigFormat::INTERNAL
     }
 }
 
@@ -1029,20 +947,91 @@ fn check_exp_overflow_underflow(
     None
 }
 
-/// Computes `x^y` for finite `x > 0` and finite non-zero `y` at a finite
-/// precision. Corresponds to the body of `bf_pow` in libbf after the sign of
-/// the result has been determined.
-fn pow_positive(
+/// `bf_pow`; `js_quirks` is `BF_POW_JS_QUIRKS`.
+fn bf_pow(x: &BigFloat, y: &BigFloat, format: BigFormat, js_quirks: bool) -> (BigFloat, Status) {
+    format.assert_no_radix_point_precision();
+    let one = BigFloat::from_i64(1);
+    if !x.is_finite() || x.is_zero() || !y.is_finite() || y.is_zero() {
+        let r = if y.is_zero() {
+            // pow(x, 0) = 1
+            one
+        } else if x.is_nan() {
+            BigFloat::nan()
+        } else {
+            let cmp_x_abs_1 = x.cmp_abs(&one);
+            if cmp_x_abs_1 == Ordering::Equal && js_quirks && !y.is_finite() {
+                BigFloat::nan()
+            } else if cmp_x_abs_1 == Ordering::Equal && (!x.sign.is_negative() || !y.is_nan()) {
+                // pow(1, y) = 1 even if y = NaN, and pow(-1, +-inf) = 1
+                one
+            } else if y.is_nan() {
+                BigFloat::nan()
+            } else if y.is_infinite() {
+                if y.sign.is_negative() == (cmp_x_abs_1 == Ordering::Greater) {
+                    BigFloat::zero(Sign::Positive)
+                } else {
+                    BigFloat::infinity(Sign::Positive)
+                }
+            } else {
+                let y_is_odd = y.get_exp_min() == 0;
+                let sign = Sign::from_negative(y_is_odd && x.sign.is_negative());
+                if y.sign.is_negative() == x.is_zero() {
+                    if y.sign.is_negative() {
+                        // pow(0, y) with y < 0
+                        return (BigFloat::infinity(sign), Status::DIVIDE_ZERO);
+                    }
+                    BigFloat::infinity(sign)
+                } else {
+                    BigFloat::zero(sign)
+                }
+            }
+        };
+        return (r, Status::empty());
+    }
+
+    let precision = format.precision.prec();
+    let y_emin = y.get_exp_min();
+    let y_is_int = y_emin >= 0;
+    let mut format = format;
+    let r_sign = if x.sign.is_negative() {
+        if !y_is_int {
+            return (BigFloat::nan(), Status::INVALID_OP);
+        }
+        let y_is_odd = y_emin == 0;
+        // Change the directed rounding mode if the sign of the result is changed.
+        if y_is_odd {
+            format.rounding = match format.rounding {
+                Rounding::TowardNegative => Rounding::TowardPositive,
+                Rounding::TowardPositive => Rounding::TowardNegative,
+                other => other,
+            };
+        }
+        y_is_odd
+    } else {
+        false
+    };
+    let t = x.abs();
+
+    let (mut r, status) = if t.cmp_abs(&one) == Ordering::Equal {
+        // abs(x) = 1: nothing more to do
+        (one, Status::empty())
+    } else {
+        pow_abs(&t, y, y_emin, precision, format)
+    };
+    // As in libbf, even an overflow at infinite precision gets the sign
+    // (libbf returns +inf there).
+    r.sign = Sign::from_negative(r_sign);
+    (r, status)
+}
+
+/// The body of `bf_pow` for finite `x > 0`, `x != 1` and finite non-zero `y`.
+fn pow_abs(
     x: &BigFloat,
     y: &BigFloat,
+    y_emin: i64,
     precision: u64,
     format: BigFormat,
 ) -> (BigFloat, Status) {
-    let one = BigFloat::from_i64(1);
-    if x.cmp_abs(&one) == core::cmp::Ordering::Equal {
-        return (one, Status::empty());
-    }
-
     // Crude overflow and underflow tests from bounds of y*log(x).
     let log_lo = x.log(fmt_dir(64, Rounding::TowardNegative));
     let log_hi = x.log(fmt_dir(64, Rounding::TowardPositive));
@@ -1057,53 +1046,27 @@ fn pow_positive(
         return r;
     }
 
-    let y_emin = y.get_exp_min();
     if y_emin >= 0 {
         return pow_int_exponent(x, y, precision, format);
     }
-
-    // pow(2^b, y) = 2^(b*y), but only when b*y is an integer. libbf reaches
-    // this case through `check_exact_power2n` below.
-    // (b*y needs at most 63 fractional bits of y, so 128 bits suffice for
-    // any b*y whose integer part could possibly be a meaningful exponent.)
-    if format.rounding != Rounding::Faithful && x.exp - x.get_exp_min() == 1 {
-        let (e, mul_status) = y.mul_i64_status(x.exp - 1, fmt_bits(128));
-        if mul_status.is_empty() && e.get_exp_min() >= 0 {
-            return pow2_int(&e, format);
-        }
-    }
-
-    // If x = r^(2^n) for the n given by y = k/2^n, then x^y = r^k with an
-    // integer k. The result may then be exact, which the Ziv loop below
-    // cannot detect: it would never converge under directed rounding.
     if format.rounding != Rounding::Faithful {
         if let Some(root) = check_exact_power2n(x, -y_emin) {
-            let mut k = y.clone();
-            k.exp -= y_emin;
-            return pow_int_exponent(&root, &k, precision, format);
+            // The problem is reduced to a power to an integer.
+            let mut y1 = y.clone();
+            y1.exp -= y_emin;
+            return pow_int_exponent(&root, &y1, precision, format);
         }
     }
-
     if precision == crate::format::BF_PREC_INF {
-        // A non-exact result needs infinitely many bits.
+        // A non-exact result needs infinitely many bits (libbf fails with
+        // `BF_ST_MEM_ERROR` there).
         return (BigFloat::nan(), Status::INVALID_OP);
     }
     ziv_rounding(x, precision, format, |a, prec| pow_generic(a, y, prec))
 }
 
-/// Returns `2^e` rounded to `format`, for an integer `e`.
-fn pow2_int(e: &BigFloat, format: BigFormat) -> (BigFloat, Status) {
-    // Out-of-range exponents saturate, and then overflow or underflow.
-    let e = e.get_int64().unwrap_or(if e.sign.is_negative() {
-        i64::MIN / 2
-    } else {
-        i64::MAX / 2
-    });
-    BigFloat::from_i64(1).mul_exp2_status(e, format)
-}
-
-/// `x^y` for finite `x > 0`, `x != 1` and an integer `y`, at a finite
-/// precision. Corresponds to the `int_pow` part of `bf_pow` in libbf.
+/// The `int_pow` part of `bf_pow` in libbf: `x^y` for finite `x > 0`,
+/// `x != 1` and an integer `y`.
 fn pow_int_exponent(
     x: &BigFloat,
     y: &BigFloat,
@@ -1114,20 +1077,21 @@ fn pow_int_exponent(
     if x_bits == 1 {
         // pow(2^b, y) = 2^(b*y)
         let e = y.mul_i64(x.exp - 1, fmt_dir(64, Rounding::TowardZero));
-        return pow2_int(&e, format);
+        return BigFloat::from_i64(1).mul_exp2_status(get_limb(&e), format);
     }
     if precision == crate::format::BF_PREC_INF {
-        // Exact integer power; `y >= 0` is guaranteed by the caller.
+        if y.sign.is_negative() {
+            // libbf asserts here; 1/x^-y is never exact as x is not a power of 2.
+            return (BigFloat::nan(), Status::INVALID_OP);
+        }
+        // Specific case for infinite precision (integer case).
         let y1 = get_limb(y);
+        // x must be an integer, so abs(x) >= 2.
         if y1 >= 1_i64 << 61 {
             return BigFloat::from_i64(1).set_overflow(precision, format);
         }
-        let exponent = y.to_signed_int_limbs().unwrap();
-        let exact = BigFormat {
-            rounding: Rounding::TowardZero,
-            ..format
-        };
-        return super::pow_integer_status(x, &exponent, exact);
+        // As in libbf, the exact power is not rounded to `format`.
+        return super::bf_pow_ui(x, y1 as u64, fmt_dir_inf(Rounding::TowardZero));
     }
     let can_be_exact = if y.exp <= 31 {
         // Small enough power: use exponentiation in all cases.
@@ -1137,7 +1101,7 @@ fn pow_int_exponent(
     } else {
         // If x = m*2^b with m odd, x^y needs at least floor_log2(m)*y bits.
         let e = y.mul_i64(x_bits - 1, fmt_dir(64, Rounding::TowardZero));
-        e.get_uint64().is_some_and(|e| e <= precision)
+        precision >= get_limb(&e) as u64
     };
     if can_be_exact {
         ziv_rounding(x, precision, format, |a, prec| pow_int(a, y, prec))
@@ -1149,22 +1113,11 @@ fn pow_int_exponent(
 /// `x^y` by repeated squaring for an integer `y` fitting in 64 bits, at a
 /// precision suitable for Ziv rounding. Corresponds to `bf_pow_int` in libbf.
 fn pow_int(x: &BigFloat, y: &BigFloat, prec: u64) -> (BigFloat, Status) {
-    let y1 = y.abs().get_uint64().unwrap_or(u64::MAX);
+    let y1 = get_limb(y).unsigned_abs();
     // XXX (from libbf): proof for the added precision
     let ceil_log2_y1 = u64::from(64 - (y1 - 1).leading_zeros());
     let fmt1 = fmt_bits_ext(prec + ceil_log2_y1 * 2 + 8);
-    let mut status = Status::empty();
-    let mut r = x.clone();
-    for i in (0..63 - y1.leading_zeros()).rev() {
-        let (t, st) = r.mul_status(&r, fmt1);
-        r = t;
-        status |= st;
-        if (y1 >> i) & 1 != 0 {
-            let (t, st) = r.mul_status(x, fmt1);
-            r = t;
-            status |= st;
-        }
-    }
+    let (mut r, mut status) = super::bf_pow_ui(x, y1, fmt1);
     if y.sign.is_negative() {
         let (t, st) = BigFloat::from_i64(1).div_status(&r, fmt1);
         r = t;

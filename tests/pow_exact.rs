@@ -89,3 +89,45 @@ fn pow_not_exact_power() {
         }
     }
 }
+
+const INF_PREC: BigFormat = BigFormat {
+    precision: Precision::Infinite,
+    subnormal: false,
+    ..BigFormat::BINARY64
+};
+
+#[test]
+fn pow_infinite_precision_negative_exponent() {
+    // libbf reduces 4^-0.5 to 2^-1 through check_exact_power2n.
+    let (r, st) = f(4.0).pow_status(&f(-0.5), INF_PREC);
+    assert!(st.is_empty());
+    assert_eq!(r.to_f64(Rounding::NearestEven), 0.5);
+    let (r, st) = f(0.25).pow_status(&f(-3.0), INF_PREC);
+    assert!(st.is_empty());
+    assert_eq!(r.to_f64(Rounding::NearestEven), 64.0);
+    // Never exact.
+    let (r, st) = f(3.0).pow_status(&f(-2.0), INF_PREC);
+    assert!(r.is_nan());
+    assert_eq!(st, Status::INVALID_OP);
+    // The crude underflow test comes first.
+    let (r, st) = f(2.0).pow_status(&f(-(2f64.powi(62))), INF_PREC);
+    assert!(r.is_zero());
+    assert_eq!(st, Status::UNDERFLOW | Status::INEXACT);
+}
+
+#[test]
+fn pow_js_quirks() {
+    let nan = BigFloat::nan();
+    let inf = f(f64::INFINITY);
+    let fmt = BigFormat::BINARY64;
+    for (x, y) in [
+        (f(1.0), inf.clone()),
+        (f(-1.0), inf.neg()),
+        (f(1.0), nan.clone()),
+    ] {
+        assert_eq!(x.pow_status(&y, fmt), (f(1.0), Status::empty()));
+        let (r, st) = x.pow_js_quirks_status(&y, fmt);
+        assert!(r.is_nan() && st.is_empty());
+    }
+    assert_eq!(f(2.0).pow_js_quirks(&f(3.0), fmt), f(8.0));
+}
