@@ -1466,7 +1466,10 @@ impl BigFloat {
         let normalized = magnitude << shift;
 
         let mut limbs = Vec::with_capacity(limb_count);
-        limbs.push(normalized as u64);
+        // No low zero limb, as after `bf_normalize_and_round`.
+        if limb_count == 1 || normalized as u64 != 0 {
+            limbs.push(normalized as u64);
+        }
         if limb_count == 2 {
             limbs.push((normalized >> 64) as u64);
         }

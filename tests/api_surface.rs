@@ -358,3 +358,12 @@ fn to_f64_rounds_subnormals_and_extremes() {
         }
     }
 }
+
+#[test]
+fn constructors_give_canonical_limbs() {
+    // As after `bf_normalize_and_round`: no low zero limbs.
+    assert_eq!(BigFloat::from(1u128 << 64).limbs(), &[1 << 63]);
+    assert_eq!(BigFloat::from(-(3i128 << 70)).limbs(), &[3 << 62]);
+    assert_eq!(BigFloat::from(u128::MAX).limbs(), &[u64::MAX, u64::MAX]);
+    assert_eq!(BigFloat::from_f64(1.0).limbs(), &[1 << 63]);
+}
