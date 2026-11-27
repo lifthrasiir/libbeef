@@ -938,9 +938,6 @@ impl BigFloat {
             DivRemMode::Euclidean => self.sign.is_negative(),
         };
 
-        let a1 = self.abs();
-        let b1 = rhs.abs();
-
         // libbf's temporaries use `BF_PREC_INF` with `BF_RNDZ` and default flags:
         // neither the caller's exponent range nor subnormals apply.
         let inf = BigFormat {
@@ -948,24 +945,34 @@ impl BigFloat {
             ..BigFormat::INTERNAL
         };
 
-        let (mut q, mut r) = bf_tdivremu(&a1, &b1, inf);
+        let (mut q, mut r) = bf_tdivremu(self, rhs, inf);
 
+        // `r - abs(b)`, without copying `b` to clear its sign.
+        let sub_abs_b = |r: &Self| {
+            if rhs.sign.is_negative() {
+                r.add(rhs, inf)
+            } else {
+                r.sub(rhs, inf)
+            }
+        };
         if !r.is_zero() {
             if is_rndn {
-                let mut b_half = b1.clone();
-                b_half.exp -= 1;
-                let cmp = r.cmp_abs(&b_half);
+                // Compares `2 * r` with `b` rather than `r` with `b / 2`, so that
+                // `b` need not be copied.
+                r.exp += 1;
+                let cmp = r.cmp_abs(rhs);
+                r.exp -= 1;
                 // The units bit of `q` (not the lowest bit of its lowest limb).
                 let q_low_bit = q.get_int64_wrapping().unwrap() & 1 != 0;
                 if cmp == Ordering::Greater
                     || (cmp == Ordering::Equal && (mode == DivRemMode::NearestAway || q_low_bit))
                 {
                     q = q.add(&Self::from_i64(1), inf);
-                    r = r.sub(&b1, inf);
+                    r = sub_abs_b(&r);
                 }
             } else if is_ceil {
                 q = q.add(&Self::from_i64(1), inf);
-                r = r.sub(&b1, inf);
+                r = sub_abs_b(&r);
             }
         }
 
@@ -2406,11 +2413,14 @@ fn limb_low_mask(bits: i32) -> u64 {
     }
 }
 
+///
+/// Like libbf, this works on the absolute values of `a` and `b` (libbf passes
+/// shallow copies with cleared signs). Here the signs are left in place, which
+/// gives the same quotient and remainder up to their signs, and cleared from
+/// the results instead, so that neither operand has to be copied.
 fn bf_tdivremu(a: &BigFloat, b: &BigFloat, inf: BigFormat) -> (BigFloat, BigFloat) {
-    debug_assert!(!a.sign.is_negative());
-    debug_assert!(!b.sign.is_negative());
     if a.cmp_abs(b) == Ordering::Less {
-        return (BigFloat::from_u64(0), a.clone());
+        return (BigFloat::from_u64(0), a.abs());
     }
     let prec = (a.exp - b.exp + 1).max(2) as u64;
     let q_fmt = BigFormat {
@@ -2419,8 +2429,11 @@ fn bf_tdivremu(a: &BigFloat, b: &BigFloat, inf: BigFormat) -> (BigFloat, BigFloa
         ..inf
     };
     let q = a.div(b, q_fmt);
-    let q = q.rint(Rounding::TowardZero);
-    let r = a.sub(&q.mul(b, inf), inf);
+    let mut q = q.rint(Rounding::TowardZero);
+    let mut r = a.sub(&q.mul(b, inf), inf);
+    // Neither is NaN, and an exact zero from `RNDZ` is already positive.
+    q.sign = Sign::Positive;
+    r.sign = Sign::Positive;
     (q, r)
 }
 
