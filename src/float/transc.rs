@@ -968,17 +968,19 @@ fn pow_abs(
     // products but not the bounds, so its tests are slightly off (e.g. a
     // result that should be the smallest subnormal is flushed to zero); these
     // are the actual bounds.
-    let log_lo = x.log(fmt_dir(64, Rounding::TowardNegative));
-    let log_hi = x.log(fmt_dir(64, Rounding::TowardPositive));
-    let (lo, hi) = if y.sign.is_negative() {
-        (log_hi, log_lo)
-    } else {
-        (log_lo, log_hi)
-    };
-    let lo = lo.mul(y, fmt_dir(64, Rounding::TowardNegative));
-    let hi = hi.mul(y, fmt_dir(64, Rounding::TowardPositive));
-    if let Some(r) = check_exp_overflow_underflow(&lo, &hi, precision, format) {
-        return r;
+    if !pow_obviously_in_range(x, y, format) {
+        let log_lo = x.log(fmt_dir(64, Rounding::TowardNegative));
+        let log_hi = x.log(fmt_dir(64, Rounding::TowardPositive));
+        let (lo, hi) = if y.sign.is_negative() {
+            (log_hi, log_lo)
+        } else {
+            (log_lo, log_hi)
+        };
+        let lo = lo.mul(y, fmt_dir(64, Rounding::TowardNegative));
+        let hi = hi.mul(y, fmt_dir(64, Rounding::TowardPositive));
+        if let Some(r) = check_exp_overflow_underflow(&lo, &hi, precision, format) {
+            return r;
+        }
     }
 
     if y_emin >= 0 {
@@ -998,6 +1000,27 @@ fn pow_abs(
         return (BigFloat::nan(), Status::INVALID_OP);
     }
     ziv_rounding(x, precision, format, |a, prec| pow_generic(a, y, prec))
+}
+
+/// The fast test that libbf wants before the crude overflow and underflow
+/// tests of `bf_pow` ("XXX: add a fast test before this slow test"): returns
+/// true if `y * log(x)` is so far from the bounds of `format` that the crude
+/// tests cannot fire, so that the two logarithms need not be computed.
+/// `x` and `y` must be finite and non-zero.
+fn pow_obviously_in_range(x: &BigFloat, y: &BigFloat, format: BigFormat) -> bool {
+    // With x = m * 2^x.exp and 1/2 <= m < 1, |log(x)| <= (|x.exp| + 1) * log(2),
+    // and |y| < 2^y.exp, so |y * log(x)| < 2^(y.exp + ceil_log2(|x.exp| + 1)).
+    let (e_min, e_max) = super::exp_range_from_format(&format);
+    // The crude tests compare against e_max * log(2) and (e_min - 2) * log(2)
+    // (or less with subnormals). A quarter of that leaves ample room for the
+    // errors of the 64-bit bounds.
+    let limit = e_max.min(2 - e_min) / 4;
+    if limit <= 0 {
+        return false;
+    }
+    let x_bits = super::ceil_log2(x.exp.unsigned_abs().saturating_add(1));
+    let floor_log2_limit = 63 - limit.leading_zeros();
+    i128::from(y.exp) + i128::from(x_bits) <= i128::from(floor_log2_limit)
 }
 
 /// The `int_pow` part of `bf_pow` in libbf: `x^y` for finite `x > 0`,
