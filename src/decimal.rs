@@ -679,7 +679,7 @@ impl BigDecimal {
         if bf.is_zero() {
             return (Self::zero(bf.sign()), Status::empty());
         }
-        let decimal_str = bf.to_decimal_string(format).unwrap_or_else(|| "0".into());
+        let decimal_str = bf.to_decimal_string();
         match Self::parse_decimal(&decimal_str) {
             Ok(dec) => dec.round_to_format(format),
             Err(_) => (Self::nan(), Status::INVALID_OP),

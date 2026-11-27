@@ -467,7 +467,7 @@ pub fn run_binary64_atof_ftoa_roundtrip(rng: &mut Mt19937_64, count: usize, _pre
         let value = f64::from_bits(bits);
         let literal = value.to_string();
         let parsed = BigFloat::parse_decimal(&literal, f).expect("parse f64 decimal");
-        let formatted = parsed.to_decimal_string(f).expect("format f64 decimal");
+        let formatted = parsed.to_decimal_string();
         let reparsed = BigFloat::parse_decimal(&formatted, f).expect("reparse f64 decimal");
         let (roundtrip, status) = reparsed.to_f64_status(Rounding::NearestEven);
         assert!(status.is_empty(), "unexpected status for {literal}");

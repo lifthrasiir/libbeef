@@ -4,6 +4,7 @@ mod ntt;
 mod transc;
 
 use alloc::string::String;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
@@ -397,80 +398,63 @@ impl BigFloat {
         self.to_integer_string_radix(10)
     }
 
-    /// Converts this value to a decimal string representation, returning `None` if the
-    /// value cannot be exactly represented as a finite decimal or integer.
-    /// Corresponds to `bf_ftoa` in libbf (radix 10).
-    pub fn to_decimal_string(&self, _format: BigFormat) -> Option<String> {
-        if self.is_nan() {
-            return Some("NaN".into());
-        }
-        if self.is_infinite() {
-            return Some(if self.sign.is_negative() {
-                "-inf".into()
-            } else {
-                "inf".into()
-            });
-        }
-        if self.is_zero() {
-            return Some(if self.sign.is_negative() {
-                "-0".into()
-            } else {
-                "0".into()
-            });
-        }
-        if let Some(decimal) = self.to_exact_decimal_string() {
-            return Some(decimal);
-        }
-        self.to_decimal_integer_string()
+    /// Converts this value to its exact decimal representation, as printed by
+    /// [`Display`](fmt::Display). Corresponds to `bf_ftoa` in libbf with
+    /// `BF_FTOA_FORMAT_FRAC` and as many fractional digits as needed.
+    pub fn to_decimal_string(&self) -> String {
+        self.to_string()
     }
 
     /// Converts this value to an integer string in the given radix (2..=36),
     /// returning `None` if the value is not an exact integer or the radix is out of range.
-    /// Corresponds to `bf_ftoa` in libbf (integer mode, arbitrary radix).
+    /// Corresponds to `bf_ftoa` in libbf with `BF_FTOA_FORMAT_FRAC` and no
+    /// fractional digits.
     pub fn to_integer_string_radix(&self, radix: u8) -> Option<String> {
-        if !(2..=36).contains(&radix) {
+        if !(2..=36).contains(&radix) || !self.is_integer() {
             return None;
         }
-        let limbs = self.to_abs_int_limbs()?;
-        let buf = FmtRadixBuf::from_abs_limbs(limbs, radix);
         let mut out = String::new();
         if self.sign.is_negative() {
             out.push('-');
         }
-        buf.write_to(false, &mut out).unwrap();
+        out += &self.exact_digits(radix, 0);
         Some(out)
     }
 
     // to_string_radix() is in conv.rs
 
-    fn to_exact_decimal_string(&self) -> Option<String> {
-        let value = self.to_scaled_signed_limbs()?;
-        if value.low_exp >= 0 {
-            let mut limbs = value.limbs;
-            if value.low_exp > 0 {
-                let shift = u32::try_from(value.low_exp).ok()?;
-                shl_limbs(&mut limbs, shift);
-            }
-            return Some(fmt_decimal_abs_limbs(limbs, value.sign, 0));
-        }
+    /// Returns `true` for finite integer values (including zeros).
+    fn is_integer(&self) -> bool {
+        self.is_zero() || (self.is_finite() && self.low_bit_exp() >= 0)
+    }
 
-        let scale = usize::try_from(-value.low_exp).ok()?;
-        let mut coefficient = value.limbs;
-        for _ in 0..scale {
-            mul_small_abs(&mut coefficient, 5);
-        }
+    /// The exponent of the lowest set bit of a finite non-zero value.
+    fn low_bit_exp(&self) -> i64 {
+        let i = self
+            .limbs
+            .iter()
+            .position(|&l| l != 0)
+            .expect("non-zero value");
+        self.exp - ((self.limbs.len() - i) as i64) * 64 + i64::from(self.limbs[i].trailing_zeros())
+    }
 
-        let mut scale = scale;
-        while scale > 0 {
-            let mut quotient = coefficient.clone();
-            if div_rem_small_abs(&mut quotient, 10) != 0 {
-                break;
-            }
-            coefficient = quotient;
-            scale -= 1;
+    /// The digits of `|self|` (finite) in `radix` with `frac_digits` digits
+    /// after the radix point, which must be enough to make them exact.
+    fn exact_digits(&self, radix: u8, frac_digits: u64) -> String {
+        if self.is_zero() {
+            return "0".into();
         }
-
-        Some(fmt_decimal_abs_limbs(coefficient, value.sign, scale))
+        self.abs()
+            .to_string_with(ToStringOptions {
+                radix,
+                precision: frac_digits,
+                rounding: Rounding::TowardZero,
+                style: FormatStyle::Fractional,
+                force_exponent: false,
+                add_prefix: false,
+                js_quirks: false,
+            })
+            .expect("valid radix and precision")
     }
 
     /// Adds `self` and `rhs`, rounding the result to `format`.
@@ -1426,26 +1410,6 @@ impl BigFloat {
         })
     }
 
-    fn to_scaled_signed_limbs(&self) -> Option<ScaledSignedInt> {
-        if self.is_zero() {
-            return Some(ScaledSignedInt {
-                sign: Sign::Positive,
-                limbs: Vec::new(),
-                low_exp: 0,
-            });
-        }
-        if !self.is_finite() || self.limbs.is_empty() {
-            return None;
-        }
-        let mut limbs = self.limbs.clone();
-        trim_limbs(&mut limbs);
-        Some(ScaledSignedInt {
-            sign: self.sign,
-            low_exp: self.exp - (self.limbs.len() as i64) * 64,
-            limbs,
-        })
-    }
-
     fn to_abs_int_limbs(&self) -> Option<Vec<u64>> {
         if self.is_zero() {
             return Some(Vec::new());
@@ -2268,13 +2232,6 @@ fn bf_div_finite_into(
     r.normalize_and_round_mut(format)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ScaledSignedInt {
-    sign: Sign,
-    limbs: Vec<u64>,
-    low_exp: i64,
-}
-
 fn get_limbz_abs(limbs: &[u64], idx: i64) -> u64 {
     if idx < 0 {
         0
@@ -2773,26 +2730,6 @@ fn add_small_abs(limbs: &mut Vec<u64>, value: u64) {
     }
 }
 
-#[inline]
-fn mul_small_abs(limbs: &mut Vec<u64>, value: u64) {
-    if limbs.is_empty() || value == 1 {
-        return;
-    }
-    if value == 0 {
-        limbs.clear();
-        return;
-    }
-    let mut carry = 0_u128;
-    for limb in limbs.iter_mut() {
-        let product = u128::from(*limb) * u128::from(value) + carry;
-        *limb = product as u64;
-        carry = product >> 64;
-    }
-    if carry != 0 {
-        limbs.push(carry as u64);
-    }
-}
-
 fn div_rem_small_abs(limbs: &mut Vec<u64>, divisor: u64) -> u64 {
     debug_assert!(divisor != 0);
     let mut rem = 0_u128;
@@ -2814,234 +2751,37 @@ fn digit_value(ch: u8) -> Option<u8> {
     }
 }
 
-fn fmt_decimal_abs_limbs_to_write(
-    mut limbs: Vec<u64>,
-    sign: Sign,
-    scale: usize,
-    w: &mut impl fmt::Write,
-) -> fmt::Result {
-    trim_limbs(&mut limbs);
-    let mut digits = Vec::new();
-    while !limbs.is_empty() {
-        let rem = div_rem_small_abs(&mut limbs, 10);
-        digits.push(digit_char(rem as u8));
-    }
-    if digits.is_empty() {
-        digits.push('0');
-    }
-    digits.reverse();
-
-    if sign.is_negative() {
-        w.write_char('-')?;
-    }
-    if scale != 0 {
-        if digits.len() <= scale {
-            w.write_str("0.")?;
-            for _ in 0..(scale - digits.len()) {
-                w.write_char('0')?;
-            }
-            for &d in &digits {
-                w.write_char(d)?;
-            }
-        } else {
-            let int_len = digits.len() - scale;
-            for &d in &digits[..int_len] {
-                w.write_char(d)?;
-            }
-            w.write_char('.')?;
-            for &d in &digits[int_len..] {
-                w.write_char(d)?;
-            }
-        }
-    } else {
-        for &d in &digits {
-            w.write_char(d)?;
-        }
-    }
-    Ok(())
-}
-
-fn fmt_decimal_abs_limbs(limbs: Vec<u64>, sign: Sign, scale: usize) -> String {
-    let mut out = String::new();
-    fmt_decimal_abs_limbs_to_write(limbs, sign, scale, &mut out).unwrap();
-    out
-}
-
-fn digit_char(value: u8) -> char {
-    debug_assert!(value < 36);
-    if value < 10 {
-        char::from(b'0' + value)
-    } else {
-        char::from(b'a' + value - 10)
-    }
-}
-
-fn digit_char_case(value: u8, uppercase: bool) -> char {
-    debug_assert!(value < 36);
-    if value < 10 {
-        char::from(b'0' + value)
-    } else if uppercase {
-        char::from(b'A' + value - 10)
-    } else {
-        char::from(b'a' + value - 10)
-    }
-}
-
-struct FmtRadixBuf {
-    digits: Vec<u8>,
-}
-
-impl FmtRadixBuf {
-    fn from_abs_limbs(mut limbs: Vec<u64>, radix: u8) -> Self {
-        trim_limbs(&mut limbs);
-        let mut digits = Vec::new();
-        if limbs.is_empty() {
-            digits.push(0);
-        } else {
-            while !limbs.is_empty() {
-                let rem = div_rem_small_abs(&mut limbs, u64::from(radix));
-                digits.push(rem as u8);
-            }
-            digits.reverse();
-        }
-        Self { digits }
-    }
-
-    fn write_to(&self, uppercase: bool, w: &mut impl fmt::Write) -> fmt::Result {
-        for &d in &self.digits {
-            w.write_char(digit_char_case(d, uppercase))?;
-        }
-        Ok(())
-    }
-
-    fn write_to_str(&self, uppercase: bool) -> String {
-        let mut s = String::with_capacity(self.digits.len());
-        self.write_to(uppercase, &mut s).unwrap();
-        s
-    }
-}
-
-fn fmt_integer_radix(
+/// Formats an integer value in `radix` with `pad_integral`, or any other
+/// value like [`Display`](fmt::Display).
+fn fmt_radix(
+    v: &BigFloat,
     f: &mut fmt::Formatter<'_>,
-    abs_limbs: Vec<u64>,
-    is_negative: bool,
     radix: u8,
     uppercase: bool,
     prefix: &str,
 ) -> fmt::Result {
-    let buf = FmtRadixBuf::from_abs_limbs(abs_limbs, radix);
-    let formatted = buf.write_to_str(uppercase);
-    f.pad_integral(!is_negative, prefix, &formatted)
+    if !v.is_integer() {
+        return fmt_exact_decimal(v, f);
+    }
+    let mut digits = v.exact_digits(radix, 0);
+    if uppercase {
+        digits.make_ascii_uppercase();
+    }
+    f.pad_integral(!v.sign.is_negative(), prefix, &digits)
 }
 
 fn fmt_exact_decimal(bf: &BigFloat, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match bf.classify() {
+    let digits = match bf.classify() {
         FpCategory::Nan => return f.pad("NaN"),
-        FpCategory::Infinite => {
-            if bf.sign.is_negative() {
-                return f.pad("-inf");
-            } else {
-                return f.pad("inf");
-            }
-        }
-        FpCategory::Zero => {
-            if bf.sign.is_negative() {
-                return f.pad("-0");
-            } else {
-                return f.pad("0");
-            }
-        }
-        FpCategory::Normal => {}
-    }
-
-    if let Some(value) = bf.to_scaled_signed_limbs() {
-        if value.low_exp >= 0 {
-            let mut limbs = value.limbs;
-            if value.low_exp > 0 {
-                if let Ok(shift) = u32::try_from(value.low_exp) {
-                    shl_limbs(&mut limbs, shift);
-                } else {
-                    return fmt_integer_radix(f, limbs, value.sign.is_negative(), 10, false, "");
-                }
-            }
-            return fmt_decimal_abs_limbs_to_fmt(limbs, value.sign, 0, f);
-        }
-
-        if let Ok(scale) = usize::try_from(-value.low_exp) {
-            let mut coefficient = value.limbs;
-            for _ in 0..scale {
-                mul_small_abs(&mut coefficient, 5);
-            }
-
-            let mut scale = scale;
-            while scale > 0 {
-                let mut quotient = coefficient.clone();
-                if div_rem_small_abs(&mut quotient, 10) != 0 {
-                    break;
-                }
-                coefficient = quotient;
-                scale -= 1;
-            }
-
-            return fmt_decimal_abs_limbs_to_fmt(coefficient, value.sign, scale, f);
-        }
-    }
-
-    if let Some(limbs) = bf.to_abs_int_limbs() {
-        return fmt_integer_radix(f, limbs, bf.sign.is_negative(), 10, false, "");
-    }
-
-    f.pad("NaN")
-}
-
-fn fmt_decimal_abs_limbs_to_fmt(
-    mut limbs: Vec<u64>,
-    sign: Sign,
-    scale: usize,
-    f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-    trim_limbs(&mut limbs);
-    let mut digits = Vec::new();
-    while !limbs.is_empty() {
-        let rem = div_rem_small_abs(&mut limbs, 10);
-        digits.push(digit_char(rem as u8));
-    }
-    if digits.is_empty() {
-        digits.push('0');
-    }
-    digits.reverse();
-
-    let mut buf = String::with_capacity(digits.len() + scale + 3);
-    if sign.is_negative() {
-        buf.push('-');
-    }
-    if scale != 0 {
-        if digits.len() <= scale {
-            buf.push('0');
-            buf.push('.');
-            for _ in 0..(scale - digits.len()) {
-                buf.push('0');
-            }
-            for &d in &digits {
-                buf.push(d);
-            }
-        } else {
-            let int_len = digits.len() - scale;
-            for &d in &digits[..int_len] {
-                buf.push(d);
-            }
-            buf.push('.');
-            for &d in &digits[int_len..] {
-                buf.push(d);
-            }
-        }
+        FpCategory::Infinite => "inf".into(),
+        FpCategory::Zero => "0".into(),
+        FpCategory::Normal => bf.exact_digits(10, bf.low_bit_exp().min(0).unsigned_abs()),
+    };
+    if bf.sign.is_negative() {
+        f.pad(&("-".to_string() + &digits))
     } else {
-        for &d in &digits {
-            buf.push(d);
-        }
+        f.pad(&digits)
     }
-
-    f.pad(&buf)
 }
 
 fn shl_limbs(limbs: &mut Vec<u64>, shift: u32) {
@@ -3164,37 +2904,25 @@ impl fmt::Display for BigFloat {
 
 impl fmt::Binary for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_abs_int_limbs() {
-            Some(limbs) => fmt_integer_radix(f, limbs, self.sign.is_negative(), 2, false, "0b"),
-            None => fmt_exact_decimal(self, f),
-        }
+        fmt_radix(self, f, 2, false, "0b")
     }
 }
 
 impl fmt::Octal for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_abs_int_limbs() {
-            Some(limbs) => fmt_integer_radix(f, limbs, self.sign.is_negative(), 8, false, "0o"),
-            None => fmt_exact_decimal(self, f),
-        }
+        fmt_radix(self, f, 8, false, "0o")
     }
 }
 
 impl fmt::LowerHex for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_abs_int_limbs() {
-            Some(limbs) => fmt_integer_radix(f, limbs, self.sign.is_negative(), 16, false, "0x"),
-            None => fmt_exact_decimal(self, f),
-        }
+        fmt_radix(self, f, 16, false, "0x")
     }
 }
 
 impl fmt::UpperHex for BigFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_abs_int_limbs() {
-            Some(limbs) => fmt_integer_radix(f, limbs, self.sign.is_negative(), 16, true, "0x"),
-            None => fmt_exact_decimal(self, f),
-        }
+        fmt_radix(self, f, 16, true, "0x")
     }
 }
 
@@ -4303,36 +4031,31 @@ impl Integer {
 
 impl fmt::Display for Integer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limbs = self.0.to_abs_int_limbs().unwrap_or_default();
-        fmt_integer_radix(f, limbs, self.is_negative(), 10, false, "")
+        fmt_radix(&self.0, f, 10, false, "")
     }
 }
 
 impl fmt::Binary for Integer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limbs = self.0.to_abs_int_limbs().unwrap_or_default();
-        fmt_integer_radix(f, limbs, self.is_negative(), 2, false, "0b")
+        fmt_radix(&self.0, f, 2, false, "0b")
     }
 }
 
 impl fmt::Octal for Integer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limbs = self.0.to_abs_int_limbs().unwrap_or_default();
-        fmt_integer_radix(f, limbs, self.is_negative(), 8, false, "0o")
+        fmt_radix(&self.0, f, 8, false, "0o")
     }
 }
 
 impl fmt::LowerHex for Integer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limbs = self.0.to_abs_int_limbs().unwrap_or_default();
-        fmt_integer_radix(f, limbs, self.is_negative(), 16, false, "0x")
+        fmt_radix(&self.0, f, 16, false, "0x")
     }
 }
 
 impl fmt::UpperHex for Integer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limbs = self.0.to_abs_int_limbs().unwrap_or_default();
-        fmt_integer_radix(f, limbs, self.is_negative(), 16, true, "0x")
+        fmt_radix(&self.0, f, 16, true, "0x")
     }
 }
 

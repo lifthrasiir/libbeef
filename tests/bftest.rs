@@ -893,7 +893,7 @@ fn bftest_seeded_binary64_atof_ftoa_roundtrip_for_several_seeds() {
 
     for literal in ["0", "-0", "1.5", "-2.25e3", "inf", "-inf", "NaN"] {
         let parsed = BigFloat::parse_decimal(literal, f).expect("parse decimal");
-        let formatted = parsed.to_decimal_string(f).expect("format decimal");
+        let formatted = parsed.to_decimal_string();
         let reparsed = BigFloat::parse_decimal(&formatted, f).expect("reparse decimal");
         if parsed.is_nan() {
             assert!(reparsed.is_nan());
