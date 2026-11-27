@@ -6,7 +6,7 @@ use super::{ceil_log2, get_bits};
 
 const LIMB_BITS: u32 = 64;
 const LIMB_LOG2_BITS: u32 = 6;
-const FFT_MUL_THRESHOLD: usize = 100;
+pub(crate) const FFT_MUL_THRESHOLD: usize = 100;
 
 // libbf has two configurations of the NTT, chosen at compile time: a scalar
 // one, and one for `__AVX2__` (which needs FMA as well) with 50/51-bit moduli
@@ -534,8 +534,25 @@ pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: MulOperand, b: Option<MulOpera
             ntt_to_limb(s, out, len, &buf1, fft_len_log2, dpl, nb_mods);
         });
     } else {
-        out.clear();
-        out.resize(len, 0);
-        mp_mul_basecase(out, a.tab(), b.as_ref().unwrap_or(&a).tab());
+        mul_basecase_into(out, a.tab(), b.as_ref().unwrap_or(&a).tab());
     }
+}
+
+/// [`bf_mul_limbs`] for borrowed operands.
+#[inline]
+pub(crate) fn bf_mul_limbs_ref(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    if b.len() >= FFT_MUL_THRESHOLD {
+        bf_mul_limbs(out, MulOperand::Borrowed(a), Some(MulOperand::Borrowed(b)));
+    } else {
+        mul_basecase_into(out, a, b);
+    }
+}
+
+/// The quadratic product of `bf_mul`: `out` = `a` * `b` with
+/// `a.len() >= b.len()`, resizing `out` to `a.len() + b.len()` limbs.
+pub(crate) fn mul_basecase_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    debug_assert!(a.len() >= b.len() && !b.is_empty());
+    out.clear();
+    out.resize(a.len() + b.len(), 0);
+    mp_mul_basecase(out, a, b);
 }
