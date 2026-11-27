@@ -253,7 +253,8 @@ fn mp_divnorm_large(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[u64],
     assert!(nq >= 1);
     let n = if nq < nb { nq + 1 } else { nq };
 
-    let mut tabt = vec![0_u64; n];
+    // As in libbf, `tabt` holds the (truncated) divisor and then the product.
+    let mut tabt = vec![0_u64; 2 * (n + 1)];
     let mut tabb_inv = vec![0_u64; n + 1];
     let mut recip_done = false;
     if n >= nb {
@@ -266,7 +267,7 @@ fn mp_divnorm_large(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[u64],
         for i in 0..n {
             tabt[i] = tabb[i + nb - n];
         }
-        if mp_add_ui(&mut tabt, 1, n) != 0 {
+        if mp_add_ui(&mut tabt[..n], 1, n) != 0 {
             // tabt == B^n, so the reciprocal is exactly B^n
             // (mirrors C mp_divnorm_large's `recip_done` path).
             tabb_inv[n] = 1;
@@ -274,20 +275,20 @@ fn mp_divnorm_large(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[u64],
         }
     }
     if !recip_done {
-        mp_recip_internal(&mut tabb_inv, &tabt, n);
+        mp_recip_internal(&mut tabb_inv, &tabt[..n], n);
     }
 
     // Q = A * B^-1, using the top n+1 limbs of A (na >= n+1 since nb >= 2)
-    let mut prod = vec![0_u64; 2 * (n + 1)];
     let a_start = na - (n + 1);
     super::ntt::mp_mul(
-        &mut prod,
+        &mut tabt,
         &tabb_inv[..n + 1],
         &taba[a_start..a_start + n + 1],
     );
 
     let q_start = 2 * (n + 1) - (nq + 1);
-    tabq[..=nq].copy_from_slice(&prod[q_start..q_start + nq + 1]);
+    tabq[..=nq].copy_from_slice(&tabt[q_start..q_start + nq + 1]);
+    drop((tabt, tabb_inv));
 
     let mut bq = vec![0_u64; na + 1];
     super::ntt::mp_mul(&mut bq, &tabq[..nq + 1], &tabb[..nb]);
