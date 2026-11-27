@@ -1803,9 +1803,16 @@ fn div_internal(
 
 /// libbf's `bfdec_tdivremu`: `a` and `b` must be finite with `a >= 0` and `b
 /// > 0`. Returns the integer `q = floor(a / b)` and `r = a - q * b`.
+///
+/// Like libbf, this works on the absolute values of `a` and `b` (libbf passes
+/// shallow copies with cleared signs). Here the signs are left in place, which
+/// gives the same quotient and remainder up to their signs, and cleared from
+/// the results instead, so that neither operand has to be copied.
 fn tdivremu(a: &BigDecimal, b: &BigDecimal) -> (BigDecimal, BigDecimal) {
     if cmpu(a, b) == Ordering::Less {
-        (BigDecimal::from_i64(0), a.clone())
+        let mut r = a.clone();
+        r.sign = Sign::Positive;
+        (BigDecimal::from_i64(0), r)
     } else {
         let rndz = internal(Rounding::TowardZero);
         let q = div_internal(
@@ -1818,8 +1825,12 @@ fn tdivremu(a: &BigDecimal, b: &BigDecimal) -> (BigDecimal, BigDecimal) {
             },
         )
         .0;
+        let mut q = q;
         let r = mul_internal(&q, b, BF_PREC_INF, rndz).0;
-        let r = add_internal(a, &r, BF_PREC_INF, rndz, true).0;
+        let mut r = add_internal(a, &r, BF_PREC_INF, rndz, true).0;
+        // Neither is NaN, and an exact zero from `RNDZ` is already positive.
+        q.sign = Sign::Positive;
+        r.sign = Sign::Positive;
         (q, r)
     }
 }
@@ -1857,11 +1868,8 @@ fn divrem(
         DivRemMode::Euclidean => a.sign.is_negative(),
     };
 
-    let a1 = a.abs_ref();
-    let b1 = b.abs_ref();
-
     // XXX: could improve to avoid having a large 'q'
-    let (mut q, mut r) = tdivremu(&a1, &b1);
+    let (mut q, mut r) = tdivremu(a, b);
 
     if !r.limbs.is_empty() {
         let rndz = internal(Rounding::TowardZero);
@@ -1880,7 +1888,8 @@ fn divrem(
         };
         if do_sub_r {
             q = add_internal(&q, &BigDecimal::from_i64(1), BF_PREC_INF, rndz, false).0;
-            r = add_internal(&r, &b1, BF_PREC_INF, rndz, true).0;
+            // `r - abs(b)`.
+            r = add_internal(&r, b, BF_PREC_INF, rndz, !b.sign.is_negative()).0;
         }
     }
 
@@ -1955,16 +1964,6 @@ fn sqrt_internal(a: &BigDecimal, prec: u64, format: BigFormat) -> (BigDecimal, S
     };
     let ret = r.round_prec(prec, format);
     (r, ret)
-}
-
-impl BigDecimal {
-    /// `|self|`, as the unsigned views of `a` and `b` in libbf's
-    /// `bfdec_divrem`.
-    fn abs_ref(&self) -> Self {
-        let mut r = self.clone();
-        r.sign = Sign::Positive;
-        r
-    }
 }
 
 impl fmt::Display for BigDecimal {
