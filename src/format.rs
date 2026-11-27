@@ -29,9 +29,22 @@ pub struct BigFormat {
     /// When `true`, precision is relative to the radix point rather than the
     /// most significant digit.
     ///
-    /// As `BF_FLAG_RADPNT_PREC` in libbf, this is only supported by rounding
-    /// ([`BigFloat::round`](crate::BigFloat::round) and its variants); other
-    /// operations panic when it is set.
+    /// As `BF_FLAG_RADPNT_PREC` in libbf, the flag only changes the final
+    /// rounding of an operation: a value of exponent `e` is rounded to
+    /// `e + precision` significant digits (when that is not positive, to zero
+    /// or `2^-precision`, with the `UNDERFLOW` and `INEXACT` flags), and the
+    /// subnormal restriction of the precision does not apply. [`BigFloat::round`](crate::BigFloat::round)
+    /// with it rounds to a fixed number of fractional bits.
+    ///
+    /// Every other part of an operation keeps using `precision` as a plain
+    /// number of significant bits, exactly as libbf does: the bits computed
+    /// before rounding (e.g. `precision + 2` bits for an addition, a
+    /// multiplication with faithful rounding or a division), the precision of
+    /// the Ziv iterations of the transcendental functions, and the largest
+    /// finite value of `precision` bits returned on an overflow. Results
+    /// whose radix-point precision exceeds that are therefore truncated
+    /// without being reported as inexact, and are only meaningful for exact
+    /// results or as a reproduction of libbf.
     pub radix_point_precision: bool,
 }
 
@@ -104,19 +117,6 @@ impl BigFormat {
     };
 }
 
-impl BigFormat {
-    /// libbf only supports `BF_FLAG_RADPNT_PREC` in `bf_round` (and thus
-    /// `bf_rint`); the other operations derive their working precision from
-    /// `prec` alone and would compute garbage with it.
-    #[track_caller]
-    pub(crate) fn assert_no_radix_point_precision(self) {
-        assert!(
-            !self.radix_point_precision,
-            "radix_point_precision is only supported by rounding operations"
-        );
-    }
-}
-
 impl Default for BigFormat {
     fn default() -> Self {
         Self::BINARY64
@@ -133,7 +133,12 @@ pub enum Precision {
     ///
     /// libbf supports 2 (`BF_PREC_MIN`) to `2^62 - 2` (`BF_PREC_MAX`) bits;
     /// `2^62 - 1` (`BF_PREC_INF`) is the same as [`Infinite`](Self::Infinite)
-    /// and larger values make operations panic.
+    /// and larger values make operations panic. With
+    /// [`BigFormat::radix_point_precision`], 0 and 1 are meaningful as well,
+    /// except that `exp`, `log`, `atan`, `sin` and `cos` with faithful
+    /// rounding panic at 0 bits (and `sin` and `cos` at 1 bit too), unless
+    /// the argument is small enough to skip their series (libbf divides by
+    /// zero there).
     Bits(u64),
     /// Fixed precision measured in decimal digits (used with `BigDecimal`).
     ///
@@ -466,8 +471,7 @@ impl StaticSubnormal for Subnormal {
 pub enum NoRadixPointPrec {}
 /// Type-level marker indicating radix-point precision is **enabled**.
 ///
-/// See [`BigFormat::radix_point_precision`]: arithmetic on a [`Float`](crate::Float)
-/// with this format panics, as only rounding supports it.
+/// See [`BigFormat::radix_point_precision`] for how operations honor it.
 pub enum RadixPointPrec {}
 
 impl StaticRadixPointPrecision for NoRadixPointPrec {

@@ -122,7 +122,6 @@ impl BigFloat {
     /// assert_eq!(st, Status::OVERFLOW | Status::INEXACT);
     /// ```
     pub fn mul_exp2_status(&self, e: i64, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         let mut r = self.clone();
         let status = r.mul_exp2_round_mut(e, format);
         (r, status)
@@ -232,7 +231,6 @@ impl BigFloat {
     /// Computes the constant pi like [`BigFloat::pi`], returning the status
     /// flags of the final rounding as well (`bf_const_pi` returns them).
     pub fn pi_status(format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         match const_precision(format) {
             Some(precision) => const_pi_get(precision, format, false),
             None => (Self::nan(), Status::INVALID_OP),
@@ -257,7 +255,6 @@ impl BigFloat {
     /// Computes the constant ln(2) like [`BigFloat::log2`], returning the
     /// status flags of the final rounding as well.
     pub fn log2_status(format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         match const_precision(format) {
             Some(precision) => const_log2_get(precision, format),
             None => (Self::nan(), Status::INVALID_OP),
@@ -269,7 +266,6 @@ impl BigFloat {
     /// Corresponds to `bf_exp` in libbf. Uses argument reduction with ln(2) and
     /// a Taylor series, with Ziv's rounding technique for correct rounding.
     pub fn exp_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -324,7 +320,6 @@ impl BigFloat {
     /// Corresponds to `bf_log` in libbf. Uses argument reduction and an
     /// AGM-like series, with Ziv's rounding technique for correct rounding.
     pub fn log_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -374,7 +369,6 @@ impl BigFloat {
     /// Corresponds to `bf_cos` in libbf. Uses argument reduction with pi and a
     /// Taylor series, with Ziv's rounding technique for correct rounding.
     pub fn cos_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -427,7 +421,6 @@ impl BigFloat {
     /// Corresponds to `bf_sin` in libbf. Uses the same argument reduction and
     /// Taylor series approach as `cos`, with Ziv's rounding technique.
     pub fn sin_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -481,7 +474,6 @@ impl BigFloat {
     /// Corresponds to `bf_tan` in libbf. Computed as sin/cos, with Ziv's
     /// rounding technique for correct rounding.
     pub fn tan_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -529,7 +521,6 @@ impl BigFloat {
     /// Corresponds to `bf_atan` in libbf. Uses argument reduction and a
     /// Taylor series, with Ziv's rounding technique for correct rounding.
     pub fn atan_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -594,7 +585,6 @@ impl BigFloat {
     /// Corresponds to `bf_atan2` in libbf. Uses Ziv's rounding technique for
     /// correct rounding.
     pub fn atan2_status(&self, x: &Self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         let precision = match format.precision.finite() {
             Some(bits) => bits,
             None => return (Self::nan(), Status::INVALID_OP),
@@ -629,7 +619,6 @@ impl BigFloat {
     /// Corresponds to `bf_asin` in libbf. Computed via `atan(x / sqrt(1 - x^2))`,
     /// with Ziv's rounding technique for correct rounding.
     pub fn asin_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -683,7 +672,6 @@ impl BigFloat {
     /// Corresponds to `bf_acos` in libbf. Computed via atan, with Ziv's
     /// rounding technique for correct rounding.
     pub fn acos_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -890,7 +878,6 @@ fn check_exp_overflow_underflow(
 
 /// `bf_pow`; `js_quirks` is `BF_POW_JS_QUIRKS`.
 fn bf_pow(x: &BigFloat, y: &BigFloat, format: BigFormat, js_quirks: bool) -> (BigFloat, Status) {
-    format.assert_no_radix_point_precision();
     let one = BigFloat::from_i64(1);
     if !x.is_finite() || x.is_zero() || !y.is_finite() || y.is_zero() {
         let r = if y.is_zero() {
@@ -1265,6 +1252,23 @@ fn get_limb(a: &BigFloat) -> i64 {
     a.get_int64_status().0
 }
 
+/// `bf_isqrt(n)`: the number of argument reduction steps `K` of the series
+/// of `exp`, `log`, `sin`/`cos` and `atan`, which divide by it.
+///
+/// UPSTREAM BUG: `K` is 0 when these series are evaluated directly at the
+/// caller's precision, which only faithful rounding does, with a precision
+/// of 0 bits (1 bit as well for `sin`/`cos`): libbf divides by zero. Such
+/// precisions are only meaningful with `radix_point_precision`. libbeef
+/// panics with a clear message instead.
+fn reduction_steps(n: u64) -> u64 {
+    let k = crate::float::isqrt(n);
+    assert!(
+        k != 0,
+        "precision too small for a transcendental function with faithful rounding"
+    );
+    k
+}
+
 fn exp_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {
     let n: i64 = if a.exp <= -1 {
         if a.sign.is_negative() {
@@ -1278,7 +1282,7 @@ fn exp_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {
         get_limb(&q)
     };
 
-    let k = crate::float::isqrt(prec.div_ceil(2));
+    let k = reduction_steps(prec.div_ceil(2));
     let l = (prec.saturating_sub(1)) / k + 1;
     let mut prec1 = prec + (k + 2 * l + 18) + k + 8;
     if a.exp > 0 {
@@ -1328,7 +1332,7 @@ fn log_internal(a: &BigFloat, prec: u64) -> (BigFloat, Status) {
         n -= 1;
     }
 
-    let k = crate::float::isqrt(prec.div_ceil(2));
+    let k = reduction_steps(prec.div_ceil(2));
     let l = prec / (2 * k) + 1;
     let prec1 = prec + k + 2 * l + 32;
     let fmt1 = fmt_bits(prec1);
@@ -1393,7 +1397,7 @@ fn sincos_select(
     need_cos: bool,
 ) -> (Option<BigFloat>, Option<BigFloat>) {
     let inf = fmt_inf();
-    let k = crate::float::isqrt(prec / 2);
+    let k = reduction_steps(prec / 2);
     let l = prec / (2 * k) + 1;
     let prec1 = prec + 2 * k + l + 8;
     let fmt1 = fmt_bits(prec1);
@@ -1474,7 +1478,7 @@ fn sincos_select(
 }
 
 fn atan_internal(a: &BigFloat, prec: u64, add_pi2: bool) -> (BigFloat, Status) {
-    let k = crate::float::isqrt(prec.div_ceil(2));
+    let k = reduction_steps(prec.div_ceil(2));
     let l = prec / (2 * k) + 1;
     let prec1 = prec + k + 2 * l + 32;
     let fmt1 = fmt_bits(prec1);

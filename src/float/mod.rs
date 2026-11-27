@@ -686,7 +686,6 @@ impl BigFloat {
 
     /// Sets `self` to `a / b`, reusing the existing allocation. Returns the status flags.
     pub fn set_div(&mut self, a: &Self, b: &Self, format: BigFormat) -> Status {
-        format.assert_no_radix_point_precision();
         if a.is_nan() || b.is_nan() {
             *self = Self::nan();
             return Status::empty();
@@ -816,7 +815,6 @@ impl BigFloat {
     /// Multiplies `self` by `rhs`, returning the result and status flags.
     /// Corresponds to `bf_mul` in libbf. Returns the status flags as well.
     pub fn mul_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -874,7 +872,6 @@ impl BigFloat {
     /// Divides `self` by `rhs`, returning the result and status flags.
     /// Corresponds to `bf_div` in libbf. Returns the status flags as well.
     pub fn div_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -910,7 +907,6 @@ impl BigFloat {
         format: BigFormat,
         mode: DivRemMode,
     ) -> (Self, Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::zero(Sign::Positive), Self::nan(), Status::empty());
         }
@@ -1283,7 +1279,6 @@ impl BigFloat {
     /// Computes the square root, returning the result and status flags.
     /// Corresponds to `bf_sqrt` in libbf. Uses Newton iteration via integer square root.
     pub fn sqrt_status(&self, format: BigFormat) -> (Self, Status) {
-        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -1320,7 +1315,6 @@ impl BigFloat {
     /// [`sqrt_status`](Self::sqrt_status); corresponds to `bf_sqrt(r, a, …)`
     /// in libbf where `r` is a distinct variable.
     pub fn set_sqrt(&mut self, a: &Self, format: BigFormat) -> Status {
-        format.assert_no_radix_point_precision();
         if a.is_nan() {
             *self = Self::nan();
             return Status::empty();
@@ -1662,6 +1656,11 @@ impl BigFloat {
             (Self::infinity(sign), Status::OVERFLOW | Status::INEXACT)
         } else {
             let (_e_min, e_max) = exp_range_from_format(&format);
+            // UPSTREAM BUG: at a precision of 0 bits (only meaningful with
+            // `radix_point_precision`, e.g. in `bf_rint`), libbf resizes the
+            // value to no limb and then writes its first limb, a NULL
+            // dereference. The largest finite value of 0 bits is taken to be
+            // zero (keeping the sign), still with `OVERFLOW | INEXACT`.
             let l = prec.div_ceil(64) as usize;
             let mut limbs = alloc::vec![u64::MAX; l];
             let mask_bits = (prec % 64) as u32;
@@ -1945,7 +1944,6 @@ fn bf_add_internal_into(
     format: BigFormat,
     b_neg: bool,
 ) -> Status {
-    format.assert_no_radix_point_precision();
     let a_sign = a.sign;
     let b_sign = if b_neg { -b.sign } else { b.sign };
     let is_sub = a_sign != b_sign;
@@ -2178,7 +2176,6 @@ impl<'a> MulArg<'a> {
 
 /// libbf's `bf_mul` writing into `r`; `b` is `None` for a squaring.
 fn bf_mul_into(r: &mut BigFloat, a: MulArg, b: Option<MulArg>, format: BigFormat) -> Status {
-    format.assert_no_radix_point_precision();
     let (a_ref, b_ref) = (a.get(), b.as_ref().unwrap_or(&a).get());
     if a_ref.is_nan() || b_ref.is_nan() {
         *r = BigFloat::nan();
@@ -2832,13 +2829,16 @@ fn fmt_exp(
                 .map_or(0, |i| i * 64 + value.limbs[i].trailing_zeros() as usize);
             let bits = (value.limbs.len() * 64 - low_zeros) as u64;
             match format {
-                Some(fmt) if fmt.precision.finite().is_some() => ToStringOptions {
-                    precision: fmt.precision.prec(),
-                    force_exponent: true,
-                    exp_bits: fmt.exp_bits,
-                    subnormal: fmt.subnormal,
-                    ..ToStringOptions::default()
-                },
+                // A radix-point precision does not count significant bits.
+                Some(fmt) if fmt.precision.finite().is_some() && !fmt.radix_point_precision => {
+                    ToStringOptions {
+                        precision: fmt.precision.prec(),
+                        force_exponent: true,
+                        exp_bits: fmt.exp_bits,
+                        subnormal: fmt.subnormal,
+                        ..ToStringOptions::default()
+                    }
+                }
                 _ => ToStringOptions {
                     precision: bits.max(53),
                     force_exponent: true,
