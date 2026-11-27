@@ -392,3 +392,49 @@ fn power_of_two_radix_needs_mantissa_digits() {
     // A '.' needs a digit before or after it.
     assert_eq!(show(16, 53, "1.p1"), "+2:8000000000000000 st=0 n=4");
 }
+
+#[test]
+fn default_options_are_bf_atof_without_flags() {
+    let d = ParseOptions::default();
+    assert!(d.allow_hex_prefix && !d.allow_binary_prefix && !d.allow_octal_prefix);
+    assert!(d.allow_nan_inf && !d.return_radix_exponent);
+    let hex = ParseOptions { radix: 16, ..d };
+    assert_eq!(
+        BigFloat::parse("0x10", hex).unwrap(),
+        (BigFloat::from_u64(16), 4)
+    );
+}
+
+#[test]
+fn inf_consumes_three_characters() {
+    // libbf only matches "inf", leaving "inity" unconsumed.
+    assert_eq!(show(10, 53, "Infinity"), "+Inf st=0 n=3");
+    assert_eq!(show(10, 53, "-infinity"), "-Inf st=0 n=4");
+}
+
+#[test]
+fn from_str_follows_rust_float_conventions() {
+    for (s, neg) in [
+        ("inf", false),
+        ("+Infinity", false),
+        ("-INFINITY", true),
+        ("-inf", true),
+    ] {
+        let v: BigFloat = s.parse().unwrap();
+        assert!(v.is_infinite() && v.sign().is_negative() == neg, "{s}");
+    }
+    for s in ["nan", "NaN", "+nan", "-NaN"] {
+        assert!(s.parse::<BigFloat>().unwrap().is_nan(), "{s}");
+    }
+    for s in [" 1", "1 ", "", "infinit", "infinityy", "-", "."] {
+        assert!(s.parse::<BigFloat>().is_err(), "{s:?}");
+    }
+    assert!(BigFloat::from_str_radix("Infinity", 16)
+        .unwrap()
+        .is_infinite());
+    // 'i' and 'n' are digits beyond radix 18 and 23.
+    assert_eq!(
+        BigFloat::from_str_radix("inf", 36).unwrap(),
+        BigFloat::from_u64(18 * 36 * 36 + 23 * 36 + 15)
+    );
+}

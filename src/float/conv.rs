@@ -552,7 +552,7 @@ impl BigFloat {
     /// let f = val.to_f64(libbeef::Rounding::NearestEven);
     /// assert!((f - 3.14).abs() < 1e-10);
     ///
-    /// let hex_opts = ParseOptions { radix: 16, allow_hex_prefix: true, ..ParseOptions::default() };
+    /// let hex_opts = ParseOptions { radix: 16, ..ParseOptions::default() };
     /// let (val, _consumed) = BigFloat::parse("0xff", hex_opts).unwrap();
     /// let f = val.to_f64(libbeef::Rounding::NearestEven);
     /// assert_eq!(f, 255.0);
@@ -608,22 +608,24 @@ impl BigFloat {
     /// Parses a floating-point literal in the given radix (2..=36), consuming
     /// the entire input string.
     ///
-    /// Follows the same conventions as Rust's built-in
+    /// Follows the conventions of Rust's `f64` parsing and
     /// `{integer}::from_str_radix`: the input must be fully consumed (no
-    /// trailing characters), an optional leading `+` or `-` sign is accepted,
-    /// and underscores are **not** accepted (unlike integer parsing).
+    /// whitespace or trailing characters), an optional leading `+` or `-`
+    /// sign is accepted, underscores and radix prefixes are not, and for
+    /// radixes up to 16 `inf`, `infinity` and `nan` are recognized
+    /// case-insensitively.
     ///
-    /// The value is parsed at infinite precision — no rounding is applied.
-    /// To parse with a specific format, use [`BigFloat::parse`] with
-    /// [`ParseOptions`].
+    /// The value is parsed as by `bf_atof` with `BF_PREC_INF`: integers and,
+    /// in power-of-two radixes, all values are exact, while other values are
+    /// rounded to nearest at about the precision of their digits. To parse
+    /// with a specific format, use [`BigFloat::parse`] with [`ParseOptions`].
     ///
     /// # Exponent notation
     ///
     /// For radix 10, the exponent separator is `e` or `E` (e.g. `1.5e3`).
-    /// For radixes where `e` is a valid digit (radix > 14), the `@`
-    /// character is used as the exponent separator instead (e.g.
-    /// `1.5@3` in base 16 means 1.5 × 16³). For power-of-two radixes,
-    /// `p` or `P` is also accepted as a **binary** exponent separator
+    /// For other radixes, the `@` character is used as the exponent separator
+    /// instead (e.g. `1.5@3` in base 16 means 1.5 × 16³). For power-of-two
+    /// radixes, `p` or `P` is also accepted as a **binary** exponent separator
     /// (e.g. `1.8p4` in base 16 means 1.5 × 2⁴ = 24).
     ///
     /// ```
@@ -639,24 +641,30 @@ impl BigFloat {
         if !(2..=36).contains(&radix) {
             return Err(ParseFloatError::new());
         }
-        let trimmed = input.trim();
-        if trimmed.is_empty() {
-            return Err(ParseFloatError::new());
+        if radix <= 16 {
+            let (neg, rest) = match input.as_bytes().first() {
+                Some(b'-') => (true, &input[1..]),
+                Some(b'+') => (false, &input[1..]),
+                _ => (false, input),
+            };
+            if rest.eq_ignore_ascii_case("nan") {
+                return Ok(Self::nan());
+            }
+            if rest.eq_ignore_ascii_case("inf") || rest.eq_ignore_ascii_case("infinity") {
+                return Ok(Self::infinity(Sign::from_negative(neg)));
+            }
         }
         let options = ParseOptions {
             radix,
-            format: BigFormat {
-                precision: Precision::Infinite,
-                ..BigFormat::INTERNAL
-            },
+            format: BigFormat::INTERNAL,
             allow_hex_prefix: false,
             allow_binary_prefix: false,
             allow_octal_prefix: false,
-            allow_nan_inf: true,
+            allow_nan_inf: false,
             return_radix_exponent: false,
         };
-        let (val, consumed) = Self::parse(trimmed, options)?;
-        if consumed != trimmed.len() {
+        let (val, consumed) = Self::parse(input, options)?;
+        if consumed != input.len() {
             return Err(ParseFloatError::new());
         }
         Ok(val)
@@ -726,7 +734,8 @@ impl BigFloat {
     }
 }
 
-/// Parses a decimal floating-point literal at infinite precision.
+/// Parses a decimal floating-point literal like
+/// [`BigFloat::from_str_radix`] with radix 10.
 ///
 /// Accepts the same syntax as Rust's `f64` parsing: an optional sign,
 /// decimal digits with an optional decimal point, and an optional `e`/`E`
@@ -853,14 +862,10 @@ fn bf_atof_internal(
         && pos + 3 <= bytes.len()
         && bytes[pos..pos + 3].eq_ignore_ascii_case(b"inf")
     {
-        let mut end = pos + 3;
-        if end + 5 <= bytes.len() && bytes[end..end + 5].eq_ignore_ascii_case(b"inity") {
-            end += 5;
-        }
         return Ok((
             BigFloat::infinity(Sign::from_negative(is_neg)),
             Status::empty(),
-            end,
+            pos + 3,
         ));
     }
 

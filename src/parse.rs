@@ -11,8 +11,9 @@ use crate::format::BigFormat;
 /// ```
 /// use libbeef::parse::ParseOptions;
 ///
+/// // The same as `bf_atof(.., 10, .., 0)` with binary64 rounding.
 /// let opts = ParseOptions::default();
-/// assert!(!opts.allow_hex_prefix);
+/// assert!(opts.allow_hex_prefix);
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ParseOptions {
@@ -42,7 +43,9 @@ pub struct ParseOptions {
     /// loosely corresponds to the `BF_ATOF_BIN_OCT` flag in libbf, but each
     /// prefix can be enabled independently here.
     pub allow_octal_prefix: bool,
-    /// When `true`, the strings `NaN` and `Inf`/`Infinity` are recognized.
+    /// When `true`, the strings `NaN` (before any sign) and `Inf` (after any
+    /// sign) are recognized case-insensitively in radixes up to 16. As in
+    /// libbf, `Infinity` is parsed as `Inf` followed by the unparsed `inity`.
     /// Setting this to `false` corresponds to the `BF_ATOF_NO_NAN_INF` flag in libbf.
     pub allow_nan_inf: bool,
     /// When `true` and the radix is not a power of two, parsing returns the
@@ -68,11 +71,14 @@ impl ParseOptions {
 }
 
 impl Default for ParseOptions {
+    /// Radix 10 and binary64 rounding with the default flags of `bf_atof`
+    /// (flags = 0): the `0x` prefix is recognized (for radix 0 and 16 only),
+    /// `0b` and `0o` are not, and `NaN` and `Inf` are.
     fn default() -> Self {
         Self {
             radix: 10,
             format: BigFormat::default(),
-            allow_hex_prefix: false,
+            allow_hex_prefix: true,
             allow_binary_prefix: false,
             allow_octal_prefix: false,
             allow_nan_inf: true,

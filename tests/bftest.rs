@@ -1954,16 +1954,13 @@ fn bftest_parse_multi_radix_roundtrip() {
 fn bftest_default_parse_rejects_prefixed_literals() {
     use libbeef::parse::ParseOptions;
 
+    // As in libbf, the 0x prefix needs radix 0 or 16.
     let default = ParseOptions::default();
-    assert!(!default.allow_hex_prefix);
     assert!(!default.allow_binary_prefix);
     assert!(!default.allow_octal_prefix);
 
     let (val, n) = BigFloat::parse("0x123", default).expect("partial parse");
-    assert_eq!(
-        n, 1,
-        "without allow_hex_prefix, 0x123 should only consume '0'"
-    );
+    assert_eq!(n, 1, "in radix 10, 0x123 should only consume '0'");
     assert!(val.is_zero());
 
     let (val, n) = BigFloat::parse("0b101", default).expect("partial parse");
