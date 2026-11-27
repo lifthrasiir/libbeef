@@ -1,6 +1,6 @@
 [package]
 name = "libbeef"
-version = "0.1.2"
+version = "0.2.0"
 authors = ["Kang Seonghoon <public+rust@mearie.org>"]
 edition = "2021"
 license = "MIT"
