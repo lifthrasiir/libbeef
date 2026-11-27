@@ -799,6 +799,7 @@ fn bf_atof_internal(
     options: ParseOptions,
     pexponent: &mut i64,
 ) -> Result<(BigFloat, Status, usize), ParseFloatError> {
+    options.format.assert_no_radix_point_precision();
     let bytes = input.as_bytes();
     let mut pos = 0;
 

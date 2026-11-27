@@ -25,6 +25,10 @@ pub struct BigFormat {
     pub subnormal: bool,
     /// When `true`, precision is relative to the radix point rather than the
     /// most significant digit.
+    ///
+    /// As `BF_FLAG_RADPNT_PREC` in libbf, this is only supported by rounding
+    /// ([`BigFloat::round`](crate::BigFloat::round) and its variants); other
+    /// operations panic when it is set.
     pub radix_point_precision: bool,
 }
 
@@ -95,6 +99,19 @@ impl BigFormat {
         subnormal: true,
         radix_point_precision: false,
     };
+}
+
+impl BigFormat {
+    /// libbf only supports `BF_FLAG_RADPNT_PREC` in `bf_round` (and thus
+    /// `bf_rint`); the other operations derive their working precision from
+    /// `prec` alone and would compute garbage with it.
+    #[track_caller]
+    pub(crate) fn assert_no_radix_point_precision(self) {
+        assert!(
+            !self.radix_point_precision,
+            "radix_point_precision is only supported by rounding operations"
+        );
+    }
 }
 
 impl Default for BigFormat {
@@ -444,6 +461,9 @@ impl StaticSubnormal for Subnormal {
 /// Type-level marker indicating radix-point precision is **disabled**.
 pub enum NoRadixPointPrec {}
 /// Type-level marker indicating radix-point precision is **enabled**.
+///
+/// See [`BigFormat::radix_point_precision`]: arithmetic on a [`Float`](crate::Float)
+/// with this format panics, as only rounding supports it.
 pub enum RadixPointPrec {}
 
 impl StaticRadixPointPrecision for NoRadixPointPrec {

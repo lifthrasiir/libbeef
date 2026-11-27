@@ -695,6 +695,7 @@ impl BigFloat {
 
     /// Sets `self` to `a * b`, reusing the existing allocation. Returns the status flags.
     pub fn set_mul(&mut self, a: &Self, b: &Self, format: BigFormat) -> Status {
+        format.assert_no_radix_point_precision();
         if a.is_nan() || b.is_nan() {
             *self = Self::nan();
             return Status::empty();
@@ -730,6 +731,7 @@ impl BigFloat {
 
     /// Sets `self` to `a / b`, reusing the existing allocation. Returns the status flags.
     pub fn set_div(&mut self, a: &Self, b: &Self, format: BigFormat) -> Status {
+        format.assert_no_radix_point_precision();
         if a.is_nan() || b.is_nan() {
             *self = Self::nan();
             return Status::empty();
@@ -857,6 +859,7 @@ impl BigFloat {
     /// Multiplies `self` by `rhs`, returning the result and status flags.
     /// Corresponds to `bf_mul` in libbf. Returns the status flags as well.
     pub fn mul_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
+        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -914,6 +917,7 @@ impl BigFloat {
     /// Divides `self` by `rhs`, returning the result and status flags.
     /// Corresponds to `bf_div` in libbf. Returns the status flags as well.
     pub fn div_status(&self, rhs: &Self, format: BigFormat) -> (Self, Status) {
+        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -948,6 +952,7 @@ impl BigFloat {
         format: BigFormat,
         mode: DivRemMode,
     ) -> (Self, Self, Status) {
+        format.assert_no_radix_point_precision();
         if self.is_nan() || rhs.is_nan() {
             return (Self::zero(Sign::Positive), Self::nan(), Status::empty());
         }
@@ -1238,6 +1243,7 @@ impl BigFloat {
     /// Computes the square root, returning the result and status flags.
     /// Corresponds to `bf_sqrt` in libbf. Uses Newton iteration via integer square root.
     pub fn sqrt_status(&self, format: BigFormat) -> (Self, Status) {
+        format.assert_no_radix_point_precision();
         if self.is_nan() {
             return (Self::nan(), Status::empty());
         }
@@ -1274,6 +1280,7 @@ impl BigFloat {
     /// [`sqrt_status`](Self::sqrt_status); corresponds to `bf_sqrt(r, a, …)`
     /// in libbf where `r` is a distinct variable.
     pub fn set_sqrt(&mut self, a: &Self, format: BigFormat) -> Status {
+        format.assert_no_radix_point_precision();
         if a.is_nan() {
             *self = Self::nan();
             return Status::empty();
@@ -1985,6 +1992,7 @@ fn bf_add_internal_into(
     format: BigFormat,
     b_neg: bool,
 ) -> Status {
+    format.assert_no_radix_point_precision();
     let a_sign = a.sign;
     let b_sign = if b_neg { -b.sign } else { b.sign };
     let is_sub = a_sign != b_sign;
