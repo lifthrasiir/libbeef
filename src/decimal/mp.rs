@@ -314,7 +314,10 @@ pub(crate) fn mp_div1_dec(tab: &mut [u64], b: u64, mut r: u64) -> u64 {
 pub(crate) fn mp_div_dec(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb1: &[u64]) {
     let base = BF_DEC_BASE;
     let nb = tabb1.len();
-    let mut tabb_norm = Vec::new();
+    // As in libbf, a small normalized divisor lives on the stack.
+    const DIV_STATIC_ALLOC_LEN: usize = 16;
+    let mut tabb_static = [0_u64; DIV_STATIC_ALLOC_LEN];
+    let mut tabb_heap = Vec::new();
 
     // Normalize tabb.
     let r = tabb1[nb - 1];
@@ -342,10 +345,15 @@ pub(crate) fn mp_div_dec(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb1: &
         tabb
     } else {
         mult = base / (r + 1);
-        tabb_norm.resize(nb, 0);
-        mp_mul1_dec(&mut tabb_norm, tabb1, mult, 0);
+        let tabb_norm: &mut [u64] = if nb <= DIV_STATIC_ALLOC_LEN {
+            &mut tabb_static[..nb]
+        } else {
+            tabb_heap.resize(nb, 0);
+            &mut tabb_heap
+        };
+        mp_mul1_dec(tabb_norm, tabb1, mult, 0);
         taba[na] = mp_mul1_dec_in_place(&mut taba[..na], mult, 0);
-        &tabb_norm
+        tabb_norm
     };
 
     while i >= 0 {
@@ -488,8 +496,16 @@ fn mp_sqrtrem_rec_dec(tabs: &mut [u64], taba: &mut [u64], n: usize, tmp_buf: &mu
 /// `taba[2 * n - 1] >= B / 4`. Sets `tabs` (`n` limbs) to `s = floor(sqrt(a))`
 /// and the lower `n + 1` limbs of `taba` to `r = a - s^2`.
 pub(crate) fn mp_sqrtrem_dec(tabs: &mut [u64], taba: &mut [u64], n: usize) {
-    let mut tmp_buf = alloc::vec![0_u64; n / 2 + 1];
-    taba[n] = mp_sqrtrem_rec_dec(tabs, taba, n, &mut tmp_buf);
+    // As in libbf, a small temporary buffer lives on the stack.
+    let mut tmp_buf_static = [0_u64; 8];
+    let mut tmp_buf_heap = Vec::new();
+    let tmp_buf: &mut [u64] = if n / 2 < tmp_buf_static.len() {
+        &mut tmp_buf_static[..n / 2 + 1]
+    } else {
+        tmp_buf_heap.resize(n / 2 + 1, 0);
+        &mut tmp_buf_heap
+    };
+    taba[n] = mp_sqrtrem_rec_dec(tabs, taba, n, tmp_buf);
 }
 
 /// libbf's `clz_dec`: the number of leading zero digits, from 0 to
