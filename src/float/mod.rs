@@ -1620,7 +1620,7 @@ impl BigFloat {
 
         let l = self.limbs.len() as i64;
         if l == 0 {
-            return Status::empty();
+            return ret;
         }
 
         let (e_min, e_max) = exp_range_from_format(&format);

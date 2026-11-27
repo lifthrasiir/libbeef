@@ -355,9 +355,8 @@ fn bf_mul_pow_radix(
         // Only an inexact intermediate result needs the rounding test.
         let need_more = ret.contains(Status::INEXACT)
             && !r.can_round(prec, format.rounding, prec1)
-            && !overflow
-            && r.is_finite();
-        if !need_more || ziv_extra_bits > 100_000 {
+            && !overflow;
+        if !need_more {
             let (rounded, st) = r.round_status_owned(format);
             return (rounded, st | (ret & Status::INEXACT));
         }

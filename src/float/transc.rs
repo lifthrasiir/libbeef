@@ -1227,37 +1227,31 @@ fn ziv_rounding(
     f: impl Fn(&BigFloat, u64) -> (BigFloat, Status),
 ) -> (BigFloat, Status) {
     let rnd_mode = format.rounding;
-    if rnd_mode == Rounding::Faithful {
-        let (r, _) = f(a, precision);
-        return r.round_status_owned(format);
-    }
-
-    let mut ziv_extra_bits = 32_u64;
-    loop {
-        let prec1 = precision.saturating_add(ziv_extra_bits);
-        let (r, ret) = f(a, prec1);
-
-        if !(ret & (Status::OVERFLOW | Status::UNDERFLOW)).is_empty() {
-            return r.round_status_owned(format);
+    let (r, ret) = if rnd_mode == Rounding::Faithful {
+        // No need to iterate.
+        (f(a, precision).0, Status::empty())
+    } else {
+        let mut ziv_extra_bits = 32_u64;
+        loop {
+            let prec1 = precision.saturating_add(ziv_extra_bits);
+            let (r, ret) = f(a, prec1);
+            if !(ret & (Status::OVERFLOW | Status::UNDERFLOW)).is_empty() {
+                // As in libbf, which notes that this should never happen
+                // because the rounding cannot be done correctly then.
+                return (r, ret);
+            }
+            if !ret.contains(Status::INEXACT) {
+                break (r, Status::empty());
+            }
+            if r.can_round(precision, rnd_mode, prec1) {
+                // The INEXACT flag goes through the rounding so that a
+                // subnormal result also reports UNDERFLOW.
+                break (r, Status::INEXACT);
+            }
+            ziv_extra_bits = ziv_extra_bits.saturating_mul(2);
         }
-
-        if !ret.contains(Status::INEXACT) {
-            return r.round_status_owned(format);
-        }
-
-        if r.can_round(precision, rnd_mode, prec1) {
-            // As in libbf, the INEXACT flag goes through the rounding so that
-            // a subnormal result also reports UNDERFLOW.
-            return r.round_with_status(format, Status::INEXACT);
-        }
-        ziv_extra_bits = ziv_extra_bits.saturating_mul(2);
-        if ziv_extra_bits > 100_000 {
-            panic!(
-                "ziv_rounding did not converge: precision={}, ziv_extra_bits={}",
-                precision, ziv_extra_bits
-            );
-        }
-    }
+    };
+    r.round_with_status(format, ret)
 }
 
 fn const_log2_rec(n1: u64, n2: u64, need_p: bool) -> (BigFloat, BigFloat, BigFloat) {
