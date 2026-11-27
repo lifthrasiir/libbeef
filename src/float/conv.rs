@@ -32,7 +32,6 @@ fn ceil_log2_u64(a: u64) -> u32 {
     }
 }
 
-#[allow(dead_code)]
 fn smod(a: i64, b: i64) -> u64 {
     let r = a % b;
     if r < 0 {

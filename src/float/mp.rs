@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use alloc::vec;
 
 const UDIV1NORM_THRESHOLD: usize = 3;
@@ -46,15 +44,6 @@ fn mp_shr(tab_r: &mut [u64], tab: &[u64], n: usize, shift: u32, high: u64) -> u6
     l & ((1_u64 << shift) - 1)
 }
 
-fn mp_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64, mut l: u64) -> u64 {
-    for i in 0..n {
-        let t = u128::from(taba[i]) * u128::from(b) + u128::from(l);
-        tabr[i] = t as u64;
-        l = (t >> 64) as u64;
-    }
-    l
-}
-
 fn mp_add_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     let mut l = 0_u64;
     for i in 0..n {
@@ -99,31 +88,6 @@ fn mp_sub_inplace(res: &mut [u64], op2: &[u64], n: usize, mut borrow: u64) -> u6
 fn mp_add_inplace(res: &mut [u64], op2: &[u64], n: usize, mut carry: u64) -> u64 {
     for i in 0..n {
         let v = res[i];
-        let s = v.wrapping_add(op2[i]);
-        let c1 = u64::from(s < v);
-        let s2 = s.wrapping_add(carry);
-        carry = u64::from(s2 < carry) | c1;
-        res[i] = s2;
-    }
-    carry
-}
-
-fn mp_sub(res: &mut [u64], op1: &[u64], op2: &[u64], n: usize, mut borrow: u64) -> u64 {
-    for i in 0..n {
-        let a = op1[i];
-        let diff = a.wrapping_sub(op2[i]);
-        let b1 = u64::from(diff > a);
-        let diff2 = diff.wrapping_sub(borrow);
-        let b2 = u64::from(diff2 > diff);
-        res[i] = diff2;
-        borrow = b1 | b2;
-    }
-    borrow
-}
-
-fn mp_add(res: &mut [u64], op1: &[u64], op2: &[u64], n: usize, mut carry: u64) -> u64 {
-    for i in 0..n {
-        let v = op1[i];
         let s = v.wrapping_add(op2[i]);
         let c1 = u64::from(s < v);
         let s2 = s.wrapping_add(carry);
