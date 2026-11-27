@@ -1,6 +1,6 @@
 mod cache;
-mod conv;
-mod mp;
+pub(crate) mod conv;
+pub(crate) mod mp;
 mod ntt;
 mod transc;
 
@@ -2377,7 +2377,7 @@ fn bf_tdivremu(a: &BigFloat, b: &BigFloat, inf: BigFormat) -> (BigFloat, BigFloa
 }
 
 #[inline]
-fn exp_range_from_format(format: &BigFormat) -> (i64, i64) {
+pub(crate) fn exp_range_from_format(format: &BigFormat) -> (i64, i64) {
     use crate::format::ExpBits;
     // As in libbf's `bf_get_exp_bits`: `BF_EXP_BITS_MAX` is `LIMB_BITS - 3` and
     // `BF_FLAG_EXT_EXP` gives one more bit.
@@ -2493,177 +2493,6 @@ fn bf_logic_op_direct<F: Fn(u64, u64) -> u64>(a: &BigFloat, b: &BigFloat, op: F)
     BigFloat::from_abs_int_limbs(result, sign)
 }
 
-fn cmp_abs_limbs(a: &[u64], b: &[u64]) -> Ordering {
-    let mut a_len = a.len();
-    let mut b_len = b.len();
-    while a_len > 0 && a[a_len - 1] == 0 {
-        a_len -= 1;
-    }
-    while b_len > 0 && b[b_len - 1] == 0 {
-        b_len -= 1;
-    }
-    a_len.cmp(&b_len).then_with(|| {
-        for i in (0..a_len).rev() {
-            match a[i].cmp(&b[i]) {
-                Ordering::Equal => {}
-                order => return order,
-            }
-        }
-        Ordering::Equal
-    })
-}
-
-fn sub_abs_limbs(a: &[u64], b: &[u64]) -> Vec<u64> {
-    debug_assert!(cmp_abs_limbs(a, b) != Ordering::Less);
-    let mut out = a.to_vec();
-    let mut borrow = if b.is_empty() {
-        0
-    } else {
-        mp::mp_sub(&mut out[..b.len()], a, b, 0)
-    };
-    let mut index = b.len();
-    while borrow != 0 && index < out.len() {
-        let value = out[index].wrapping_sub(borrow);
-        borrow = u64::from(value > out[index]);
-        out[index] = value;
-        index += 1;
-    }
-    debug_assert_eq!(borrow, 0);
-    trim_limbs(&mut out);
-    out
-}
-
-pub(crate) fn div_rem_abs_limbs(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
-    div_rem_abs_limbs_owned(a.to_vec(), b)
-}
-
-/// Like [`div_rem_abs_limbs`] but consumes the numerator, reusing its buffer
-/// for the shifted numerator and the remainder (no defensive copies).
-pub(crate) fn div_rem_abs_limbs_owned(mut a: Vec<u64>, b: &[u64]) -> (Vec<u64>, Vec<u64>) {
-    assert!(!b.is_empty(), "division by zero");
-    trim_limbs(&mut a);
-    let nb = b.iter().rposition(|&x| x != 0).map_or(0, |i| i + 1);
-    let b_trimmed = &b[..nb];
-    if nb == 0 {
-        panic!("division by zero");
-    }
-    if a.is_empty() || cmp_abs_limbs(&a, b_trimmed) == Ordering::Less {
-        return (Vec::new(), a);
-    }
-
-    let na = a.len();
-
-    if nb == 1 {
-        let rem = div_rem_small_abs(&mut a, b_trimmed[0]);
-        trim_limbs(&mut a);
-        return (
-            a,
-            if rem == 0 {
-                Vec::new()
-            } else {
-                alloc::vec![rem]
-            },
-        );
-    }
-
-    let b_top = b_trimmed[nb - 1];
-    let shift = b_top.leading_zeros();
-    // Shift the numerator left in place (one extra high limb for the carry)
-    a.push(0);
-    let taba = &mut a;
-    let mut b_shifted_storage;
-    let tabb: &[u64] = if shift != 0 {
-        let mut carry = 0_u64;
-        for item in taba[..na].iter_mut() {
-            let v = *item;
-            *item = (v << shift) | carry;
-            carry = v >> (64 - shift);
-        }
-        taba[na] = carry;
-
-        b_shifted_storage = b_trimmed.to_vec();
-        carry = 0;
-        for item in b_shifted_storage.iter_mut() {
-            let v = *item;
-            *item = (v << shift) | carry;
-            carry = v >> (64 - shift);
-        }
-        &b_shifted_storage
-    } else {
-        b_trimmed
-    };
-
-    let actual_na = if taba[na] != 0 { na + 1 } else { na };
-    let nq = actual_na - nb;
-    let mut tabq = alloc::vec![0_u64; nq + 1];
-
-    mp::mp_divnorm(&mut tabq, taba, actual_na, tabb, nb);
-
-    if shift != 0 {
-        let mut carry = 0_u64;
-        for i in (0..nb).rev() {
-            let v = taba[i];
-            taba[i] = (v >> shift) | carry;
-            carry = v << (64 - shift);
-        }
-    }
-
-    // Reuse the numerator buffer as the remainder
-    a.truncate(nb);
-    trim_limbs(&mut tabq);
-    trim_limbs(&mut a);
-    (tabq, a)
-}
-
-pub(crate) fn sqrt_rem_abs_limbs(n: &[u64]) -> (Vec<u64>, Vec<u64>) {
-    if n.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-
-    let bit_len = abs_bit_len(n);
-    let pair_count = bit_len.div_ceil(2);
-    let mut root = Vec::new();
-    let mut rem = Vec::new();
-
-    for pair in (0..pair_count).rev() {
-        shl_limbs(&mut rem, 2);
-        let high_bit = pair * 2 + 1;
-        let low_bit = pair * 2;
-        let pair_value =
-            (u64::from(get_bit(n, high_bit as i64)) << 1) | u64::from(get_bit(n, low_bit as i64));
-        add_small_abs(&mut rem, pair_value);
-
-        let mut candidate = root.clone();
-        shl_limbs(&mut candidate, 2);
-        add_small_abs(&mut candidate, 1);
-
-        if cmp_abs_limbs(&rem, &candidate) != Ordering::Less {
-            rem = sub_abs_limbs(&rem, &candidate);
-            shl_limbs(&mut root, 1);
-            add_small_abs(&mut root, 1);
-        } else {
-            shl_limbs(&mut root, 1);
-        }
-    }
-
-    trim_limbs(&mut root);
-    trim_limbs(&mut rem);
-    (root, rem)
-}
-
-#[inline]
-fn abs_bit_len(limbs: &[u64]) -> usize {
-    let mut len = limbs.len();
-    while len > 0 && limbs[len - 1] == 0 {
-        len -= 1;
-    }
-    if len == 0 {
-        0
-    } else {
-        (len - 1) * 64 + (64 - limbs[len - 1].leading_zeros() as usize)
-    }
-}
-
 #[inline]
 /// libbf's `get_bit`: the bit at `pos`, or 0 out of range.
 fn get_bit(limbs: &[u64], pos: i64) -> bool {
@@ -2686,18 +2515,6 @@ fn add_small_abs(limbs: &mut Vec<u64>, value: u64) {
         carry = sum >> 64;
         i += 1;
     }
-}
-
-fn div_rem_small_abs(limbs: &mut Vec<u64>, divisor: u64) -> u64 {
-    debug_assert!(divisor != 0);
-    let mut rem = 0_u128;
-    for limb in limbs.iter_mut().rev() {
-        let value = (rem << 64) | u128::from(*limb);
-        *limb = (value / u128::from(divisor)) as u64;
-        rem = value % u128::from(divisor);
-    }
-    trim_limbs(limbs);
-    rem as u64
 }
 
 fn digit_value(ch: u8) -> Option<u8> {

@@ -41,7 +41,7 @@ fn ceil_div_i64(a: i64, b: i64) -> i64 {
     }
 }
 
-fn to_digit(c: u8) -> u8 {
+pub(crate) fn to_digit(c: u8) -> u8 {
     match c {
         b'0'..=b'9' => c - b'0',
         b'A'..=b'Z' => c - b'A' + 10,
@@ -131,7 +131,7 @@ fn bf_integer_from_radix_rec(
     r.add(&t, inf)
 }
 
-fn bf_integer_from_radix(tab: &[u64], n: u64, radix: u8) -> BigFloat {
+pub(crate) fn bf_integer_from_radix(tab: &[u64], n: u64, radix: u8) -> BigFloat {
     let radixl = get_limb_radix(radix);
     let pow_tab_len = super::ceil_log2(n) as usize + 2;
     let mut pow_tab = vec![BigFloat::new(); pow_tab_len];
@@ -231,7 +231,7 @@ fn bf_integer_to_radix_rec(
     bf_integer_to_radix_rec(out, &r, n2, level + 1, n0, radixl, radixl_bits, pow_tab);
 }
 
-fn bf_integer_to_radix(a: &BigFloat, n: u64, radixl: u64) -> Vec<u64> {
+pub(crate) fn bf_integer_to_radix(a: &BigFloat, n: u64, radixl: u64) -> Vec<u64> {
     let mut out = vec![0u64; n as usize];
     let radixl_bits = super::ceil_log2(radixl);
     let pow_tab_len = (super::ceil_log2(n) as usize + 2) * 2;
@@ -240,7 +240,7 @@ fn bf_integer_to_radix(a: &BigFloat, n: u64, radixl: u64) -> Vec<u64> {
     out
 }
 
-fn bf_mul_pow_radix(
+pub(crate) fn bf_mul_pow_radix(
     t: &BigFloat,
     radix: u8,
     expn: i64,
@@ -312,7 +312,7 @@ fn bf_mul_pow_radix(
     }
 }
 
-fn bf_convert_to_radix(
+pub(crate) fn bf_convert_to_radix(
     a: &BigFloat,
     radix: u8,
     p: u64,
@@ -722,7 +722,7 @@ impl FromStr for BigFloat {
 /// Stops accumulating once the exponent is too large for the result to be
 /// anything but an overflow or underflow, returning `Err(is_negative)` with
 /// `*p` at the first unconsumed digit.
-fn parse_exponent(bytes: &[u8], p: &mut usize) -> Result<i64, bool> {
+pub(crate) fn parse_exponent(bytes: &[u8], p: &mut usize) -> Result<i64, bool> {
     let mut exp_is_neg = false;
     if *p < bytes.len() && bytes[*p] == b'+' {
         *p += 1;

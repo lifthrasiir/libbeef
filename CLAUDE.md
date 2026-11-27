@@ -78,7 +78,8 @@ Values do not carry their own precision — this mirrors libbf's design. Each op
 | `src/float/mp.rs` | Multi-precision integer kernels (`mp_recip`, `mp_sqrtrem`) |
 | `src/float/ntt.rs` | Number-theoretic transform for large multiplication |
 | `src/float/transc.rs` | Transcendental functions (exp, log, pow, trig) |
-| `src/decimal.rs` | `BigDecimal`, `Decimal<F>` — base-10 counterpart (~2.5k lines) |
+| `src/decimal/mod.rs` | `BigDecimal`, `Decimal<F>` — port of libbf's `bfdec_*` (~2k lines) |
+| `src/decimal/mp.rs` | Base-10^19 limb kernels (`mp_*_dec`) |
 | `src/format.rs` | `BigFormat`, `StaticFormat`, `Precision`, `Rounding`, `ExpBits` |
 | `src/parse.rs` | `ParseOptions`, `ParseFloatError` |
 | `src/status.rs` | `Status` flags (inexact, overflow, underflow, etc.) |

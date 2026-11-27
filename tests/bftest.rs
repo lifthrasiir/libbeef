@@ -829,7 +829,7 @@ fn bftest_seeded_decimal_scaled_parse_format_for_several_seeds() {
         "1e+",
         "1.2.3",
         "abc",
-        "1e999999999999",
+        "1e99999999999999999999",
     ] {
         assert!(
             BigDecimal::parse_decimal(literal).is_err(),
@@ -860,6 +860,14 @@ fn bftest_seeded_decimal_scaled_parse_format_for_several_seeds() {
         let reparsed = BigDecimal::parse_decimal(&formatted).expect("reparse large decimal");
         assert_eq!(reparsed, parsed, "{literal}");
     }
+
+    // The exponent range of libbf, not of an integer type, limits the values.
+    let huge = BigDecimal::parse_decimal("1e999999999999").expect("parse huge decimal");
+    assert!(!huge.is_infinite());
+    assert_eq!(
+        huge.mul(&huge, BigFormat::DECIMAL64),
+        BigDecimal::infinity(Sign::Positive)
+    );
 
     let normalized = BigDecimal::parse_decimal("123456789012345678901234567890000000000000.000000")
         .expect("parse large normalized decimal");
@@ -966,8 +974,8 @@ fn bftest_decimal_rint_ties_and_faithful_rounding() {
         ("-2.5", Rounding::TowardNegative, "-3"),
         ("2.5", Rounding::AwayFromZero, "3"),
         ("-2.5", Rounding::AwayFromZero, "-3"),
-        ("2.5", Rounding::Faithful, "2"),
-        ("-2.5", Rounding::Faithful, "-2"),
+        ("2.5", Rounding::Faithful, "3"),
+        ("-2.5", Rounding::Faithful, "-3"),
     ] {
         let value = BigDecimal::parse_decimal(literal).expect("parse decimal");
         let (rounded, status) = value.rint_status(rounding);
@@ -1049,20 +1057,29 @@ fn bftest_decimal_ops_honor_digit_precision() {
 }
 
 #[test]
-fn bftest_decimal_rejects_binary_precision_without_panicking() {
-    let binary = BigFormat {
-        precision: libbeef::Precision::Bits(64),
-        ..BigFormat::BINARY64
-    };
-
-    let (quotient, div_status) =
-        BigDecimal::from_i64(1).div_status(&BigDecimal::from_i64(3), binary);
-    assert!(quotient.is_nan());
-    assert!(div_status.contains(Status::INVALID_OP));
-
-    let (root, sqrt_status) = BigDecimal::from_i64(2).sqrt_status(binary);
-    assert!(root.is_nan());
-    assert!(sqrt_status.contains(Status::INVALID_OP));
+fn bftest_decimal_bits_precision_counts_digits() {
+    // As libbf's `prec`, a precision counts the digits of the value's radix.
+    for (bits, digits) in [
+        (libbeef::Precision::Bits(4), libbeef::Precision::Digits(4)),
+        (libbeef::Precision::Bits(64), libbeef::Precision::Digits(64)),
+    ] {
+        let binary = BigFormat {
+            precision: bits,
+            ..BigFormat::DECIMAL64
+        };
+        let decimal = BigFormat {
+            precision: digits,
+            ..BigFormat::DECIMAL64
+        };
+        let one = BigDecimal::from_i64(1);
+        let three = BigDecimal::from_i64(3);
+        assert_eq!(
+            one.div_status(&three, binary),
+            one.div_status(&three, decimal)
+        );
+        let two = BigDecimal::from_i64(2);
+        assert_eq!(two.sqrt_status(binary), two.sqrt_status(decimal));
+    }
 }
 
 #[test]
@@ -1498,7 +1515,8 @@ fn round_rational_i64(numerator: i64, denominator: i64, rounding: Rounding) -> i
         Rounding::TowardPositive => !sign_negative,
         Rounding::TowardNegative => sign_negative,
         Rounding::AwayFromZero => true,
-        Rounding::Faithful => false,
+        // libbf's faithful rounding rounds to nearest, ties away from zero.
+        Rounding::Faithful => abs_r * 2 >= abs_den,
     };
 
     if add_one {

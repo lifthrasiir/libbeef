@@ -111,8 +111,8 @@ pub struct BigDecimal {
 }
 ```
 
-`BigDecimal` has the same storage philosophy as `BigFloat`, but uses decimal
-arithmetic and conversion routines.
+`BigDecimal` has the same storage philosophy as `BigFloat`, but `exp` is a
+decimal exponent and the limbs are base-10^19 digit groups, as in libbf.
 
 ### `Float<F>`
 
@@ -485,6 +485,11 @@ impl BigDecimal {
     pub fn sqrt_status(&self, format: BigFormat) -> (Self, Status);
     pub fn round_status(&self, format: BigFormat) -> (Self, Status);
     pub fn pow_u64_status(&self, exp: u64) -> (Self, Status);
+
+    // also: rem/divrem_status, rint, get_int32(_status), cmp_abs/cmp_num/
+    // cmp_total (plus PartialOrd), parse/parse_status (bfdec_atof),
+    // to_string_with (bfdec_ftoa), to_bigfloat/from_bigfloat, and the raw
+    // accessors with normalize_and_round, as for BigFloat
 }
 
 impl<F: StaticFormat> Decimal<F> {

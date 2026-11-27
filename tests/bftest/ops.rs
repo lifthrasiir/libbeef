@@ -564,7 +564,9 @@ pub fn run_decimal_scaled_ops(rng: &mut Mt19937_64, count: usize, _prec: u64) {
                 BigDecimal::from_i64(round_rational_i64(a_coeff, pow10_i64(a_scale), rounding)),
                 "{a_coeff}e-{a_scale} with {rounding:?}"
             );
-            if a_coeff % pow10_i64(a_scale) == 0 {
+            // libbf's faithful rounding reports INEXACT for any non-zero value.
+            let exact = a_coeff % pow10_i64(a_scale) == 0;
+            if exact && (rounding != Rounding::Faithful || a_coeff == 0) {
                 assert!(status.is_empty());
             } else {
                 assert!(status.contains(Status::INEXACT));

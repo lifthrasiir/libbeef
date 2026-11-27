@@ -9,7 +9,7 @@ Float".
 - Full IEEE 754 semantics: signed zeros, NaN, infinities, configurable exponent
   width, subnormals, all five rounding modes, all five status flags.
 - Transcendental functions: exp, log, pow, sin, cos, tan, atan, atan2, asin, acos.
-- Decimal floating point (`BigDecimal`) with independent base-10 arithmetic.
+- Decimal floating point (`BigDecimal`), a port of libbf's `bfdec_t` on base-10¹⁹ limbs.
 - `no_std` compatible (requires `alloc`).
 - Pure Rust with zero dependencies.
 
@@ -116,9 +116,9 @@ legal review for LGPL is undesirable.
 - **Integer-only workloads:** If you never need floating point, rounding, or
   transcendentals, num-bigint or malachite give you a simpler API focused
   purely on integers.
-- **Decimal arithmetic at scale:** libbeef's decimal path is functional but not yet
-  performance-tuned (it routes through binary conversion rather than native
-  base-10⁹ kernels).
+- **Decimal arithmetic at scale:** as in libbf, the decimal path only has
+  quadratic schoolbook kernels (no NTT), so at thousands of digits and beyond
+  it is much slower than the binary one.
 
 ## Build & test
 

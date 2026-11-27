@@ -392,3 +392,114 @@ fn logic_ops_on_non_finite_values_are_invalid() {
         }
     }
 }
+
+#[test]
+fn big_decimal_exposes_the_bfdec_api() {
+    use core::cmp::Ordering;
+    use libbeef::ftoa::{FormatStyle, ToStringOptions};
+    use libbeef::parse::ParseOptions;
+    use libbeef::{BigFormat, Precision, Rounding, Status};
+
+    // Classification and the raw representation.
+    assert_eq!(BigDecimal::new().classify(), FpCategory::Zero);
+    assert_eq!(BigDecimal::nan().classify(), FpCategory::Nan);
+    assert!(BigDecimal::zero(Sign::Negative).is_sign_negative());
+    assert!(!BigDecimal::infinity(Sign::Positive).is_finite());
+    let x = BigDecimal::from_u64(u64::MAX);
+    assert_eq!(x.raw_exp(), 20);
+    assert_eq!(
+        x.limbs(),
+        &[5_000_000_000_000_000_000, 1_844_674_407_370_955_161]
+    );
+    let raw = BigDecimal::from_raw(x.sign(), x.raw_exp(), x.limbs().to_vec());
+    assert_eq!(raw, x);
+    assert_eq!(BigDecimal::from(7_u64), BigDecimal::from_i64(7));
+
+    // bfdec_round, including the radix-point precision.
+    let pi = BigDecimal::parse_decimal("3.14159").unwrap();
+    let f = BigFormat {
+        precision: Precision::Digits(2),
+        rounding: Rounding::NearestEven,
+        ..BigFormat::DECIMAL64
+    };
+    assert_eq!(
+        pi.round_status(f),
+        (BigDecimal::from_scaled_i64(31, 1), Status::INEXACT)
+    );
+    let radpnt = BigFormat {
+        radix_point_precision: true,
+        ..f
+    };
+    assert_eq!(pi.round(radpnt), BigDecimal::from_scaled_i64(314, 2));
+
+    // Comparisons, as bfdec_cmp, bfdec_cmp_full and bfdec_cmpu.
+    let one = BigDecimal::from_i64(1);
+    let minus_two = BigDecimal::from_i64(-2);
+    assert!(minus_two < one);
+    assert_eq!(minus_two.cmp_abs(&one), Ordering::Greater);
+    assert_eq!(BigDecimal::nan().partial_cmp(&one), None);
+    assert_eq!(BigDecimal::nan().cmp_total(&one), Ordering::Greater);
+    assert_eq!(
+        BigDecimal::zero(Sign::Negative).cmp_total(&BigDecimal::new()),
+        Ordering::Less
+    );
+
+    // bfdec_atof with a format, stopping at the first unparsed byte.
+    let opts = ParseOptions {
+        format: f,
+        ..ParseOptions::default()
+    };
+    let (v, st, n) = BigDecimal::parse_status("-1.25e1xyz", opts).unwrap();
+    assert_eq!((v, st, n), (BigDecimal::from_i64(-12), Status::INEXACT, 7));
+    assert!(BigDecimal::parse("xyz", opts).is_err());
+    let hex = ParseOptions { radix: 16, ..opts };
+    assert!(BigDecimal::parse("1", hex).is_err());
+
+    // bfdec_ftoa.
+    let v = BigDecimal::parse_decimal("-0.0000001234").unwrap();
+    let free = ToStringOptions {
+        style: FormatStyle::Free,
+        ..ToStringOptions::default()
+    };
+    assert_eq!(v.to_string_with(free).unwrap(), "-1.234e-7");
+    let js = ToStringOptions {
+        js_quirks: true,
+        ..free
+    };
+    assert_eq!(v.to_string_with(js).unwrap(), "-1.234e-7");
+    assert_eq!(
+        BigDecimal::from_i64(5).to_string_with(ToStringOptions {
+            force_exponent: true,
+            ..js
+        }),
+        Some("5e+0".into())
+    );
+    assert_eq!(
+        BigDecimal::infinity(Sign::Negative).to_string_with(js),
+        Some("-Infinity".into())
+    );
+    assert_eq!(
+        v.to_string_with(ToStringOptions { radix: 16, ..free }),
+        None
+    );
+    assert_eq!(format!("{v:E}"), "-1.234E-7");
+    assert_eq!(format!("{:.1e}", BigDecimal::new()), "0.0e0");
+
+    // get_int32 with its status.
+    assert_eq!(
+        BigDecimal::parse_decimal("3e9").unwrap().get_int32_status(),
+        (i32::MAX, Status::OVERFLOW)
+    );
+}
+
+#[test]
+fn decimal_wrapper_compares_like_big_decimal() {
+    type D64 = Decimal<formats::Decimal64>;
+    let a = D64::from_u64(3);
+    let mut b = D64::from_i64(-4);
+    assert!(b < a);
+    assert_eq!(b.cmp_abs(&a), core::cmp::Ordering::Greater);
+    b.as_big_mut().neg_mut();
+    assert!(b > a);
+    assert_eq!(format!("{b:e}"), "4e0");
+}

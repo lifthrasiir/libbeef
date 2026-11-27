@@ -138,7 +138,8 @@ pub enum Precision {
     /// Fixed precision measured in decimal digits (used with `BigDecimal`).
     ///
     /// As libbf's `prec` counts digits of the value's own radix, a `BigFloat`
-    /// operation treats `Digits(n)` exactly like [`Bits(n)`](Self::Bits).
+    /// operation treats `Digits(n)` exactly like [`Bits(n)`](Self::Bits), and
+    /// a `BigDecimal` operation treats `Bits(n)` like `Digits(n)`.
     Digits(u64),
     /// Unlimited (infinite) precision—no rounding is performed.
     Infinite,

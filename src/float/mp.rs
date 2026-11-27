@@ -87,22 +87,8 @@ fn mp_sub_mul1(tabr: &mut [u64], taba: &[u64], n: usize, b: u64) -> u64 {
     borrow
 }
 
-/// libbf's `mp_sub`: `res` = `op1` - `op2` - `borrow` over `res.len()` limbs.
-pub(crate) fn mp_sub(res: &mut [u64], op1: &[u64], op2: &[u64], mut borrow: u64) -> u64 {
-    for ((r, &a), &b) in res.iter_mut().zip(op1).zip(op2) {
-        let diff = a.wrapping_sub(b);
-        let b1 = u64::from(diff > a);
-        let diff2 = diff.wrapping_sub(borrow);
-        let b2 = u64::from(diff2 > diff);
-        *r = diff2;
-        borrow = b1 | b2;
-    }
-    borrow
-}
-
-/// In-place variant of `mp_sub`: `res[..n] -= op2[..n]` (mirrors C's aliased
-/// `mp_sub(tab, tab, op2, …)` calls, which Rust's borrow rules cannot express
-/// through `mp_sub`).
+/// libbf's `mp_sub` with `res == op1`: `res[..n] -= op2[..n]`, the only form
+/// in which libbf's binary code calls it.
 fn mp_sub_inplace(res: &mut [u64], op2: &[u64], n: usize, mut borrow: u64) -> u64 {
     for (r, &b) in res[..n].iter_mut().zip(&op2[..n]) {
         let a = *r;
@@ -147,14 +133,14 @@ fn mp_cmp(a: &[u64], b: &[u64], n: usize) -> i32 {
     0
 }
 
-fn udiv1norm_init(d: u64) -> u64 {
+pub(crate) fn udiv1norm_init(d: u64) -> u64 {
     let a1 = (!d).wrapping_sub(0); // -d - 1 in unsigned
     let a0 = u64::MAX;
     let a = (u128::from(a1) << 64) | u128::from(a0);
     (a / u128::from(d)) as u64
 }
 
-fn udiv1norm(pr: &mut u64, a1: u64, a0: u64, d: u64, d_inv: u64) -> u64 {
+pub(crate) fn udiv1norm(pr: &mut u64, a1: u64, a0: u64, d: u64, d_inv: u64) -> u64 {
     let n1m = (a0 as i64 >> 63) as u64;
     let n_adj = a0.wrapping_add(n1m & d);
     let a_approx = u128::from(d_inv) * u128::from(a1.wrapping_sub(n1m)) + u128::from(n_adj);
@@ -413,7 +399,7 @@ pub(crate) fn mp_sqrtrem1(pr: &mut u64, a: u64) -> u64 {
     s
 }
 
-fn mp_sqrtrem2(tabs: &mut [u64], taba: &mut [u64]) -> u64 {
+pub(crate) fn mp_sqrtrem2(tabs: &mut [u64], taba: &mut [u64]) -> u64 {
     let a0 = taba[0];
     let a1 = taba[1];
     let mut r1 = 0_u64;
