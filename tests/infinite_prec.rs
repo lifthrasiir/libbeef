@@ -94,7 +94,8 @@ fn subnormal_result_at_infinite_precision_panics() {
         subnormal: true,
         ..INF
     };
-    let _ = f(2f64.powi(-1074)).mul_status(&f(0.5), fmt);
+    // 2^-1074; `2f64.powi(-1074)` is 0 with compiler-rt, which overflows 2^1074.
+    let _ = f(f64::from_bits(1)).mul_status(&f(0.5), fmt);
 }
 
 #[test]
