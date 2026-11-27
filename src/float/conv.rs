@@ -154,6 +154,8 @@ fn bf_integer_to_radix_rec(
         ..BigFormat::INTERNAL
     };
 
+    // UPSTREAM BUG: libbf has no zero case and computes a shift from
+    // `BF_EXP_ZERO`, which is a signed overflow (that happens to produce zeros).
     if a.is_zero() {
         out[..n as usize].fill(0);
         return;
@@ -360,7 +362,8 @@ pub(crate) fn bf_convert_to_radix(
             // If the result is not exact, check that it can be safely rounded
             // to an integer; otherwise retry with more precision. libbf has no
             // cap here: the intermediate power of the radix eventually becomes
-            // exact, which makes the quotient exact as well.
+            // exact, after which the product is exact, and the quotient is
+            // either exact or (being non-dyadic) never on a rounding boundary.
             if ret.contains(Status::INEXACT) && !r.can_round(r.raw_exp(), rnd_mode, prec as i64) {
                 ziv_extra_bits = ziv_extra_bits + ziv_extra_bits / 2;
                 continue;
@@ -1069,7 +1072,8 @@ fn parse_power_of_two(
 
     limbs.reverse();
 
-    // libbf wraps here ("XXX: may overflow"); saturate instead.
+    // UPSTREAM BUG: libbf has a signed overflow here ("XXX: may overflow");
+    // saturate instead.
     if !is_bin_exp {
         expn = expn.saturating_mul(radix_bits as i64);
     }
@@ -1087,7 +1091,9 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
     let prec = options.precision;
     let rounding = options.rounding;
     let fmt = options.style;
-    // libbf asserts on the fixed style without digits.
+    // UPSTREAM BUG: libbf does not support the fixed style without digits:
+    // it asserts for radixes other than powers of two, and prints garbage
+    // without any digit (e.g. "p0") for powers of two.
     if !(2..=36).contains(&radix) || prec > BF_PREC_INF || (fmt == FormatStyle::Fixed && prec == 0)
     {
         return None;

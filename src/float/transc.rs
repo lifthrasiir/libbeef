@@ -848,10 +848,12 @@ fn check_exp_overflow_underflow(
         e_min
     };
     // `log2_rnd(128, Rounding::Faithful)` is accurate enough for directed rounding to 64 bits
-    // to give valid bounds. libbf instead rounds log(2) itself up for the
-    // overflow bound and down for the underflow bound, which makes the
-    // underflow bound (with a negative factor) slightly too high: it flushes
-    // `exp(x)` to zero for some `x` just above the smallest subnormal result.
+    // to give valid bounds.
+    //
+    // UPSTREAM BUG: libbf rounds log(2) itself up for the overflow bound and
+    // down for the underflow bound, which makes the underflow bound (with a
+    // negative factor) slightly too high: it flushes `exp(x)` to zero for some
+    // `x` just above the smallest subnormal result.
     let log2 = log2_rnd(128, Rounding::Faithful);
 
     // a_low > e_max * log(2) implies exp(a) > 2^e_max.
@@ -868,6 +870,9 @@ fn check_exp_overflow_underflow(
     if a_high.cmp_num(&lower) == Some(core::cmp::Ordering::Less) {
         let result = if format.rounding == Rounding::TowardPositive {
             // The smallest positive value.
+            //
+            // UPSTREAM BUG (kept): `Rounding::Away` should give the smallest
+            // positive value as well, but libbf returns zero for it.
             let mut r = BigFloat::from_i64(1);
             r.exp = e_min;
             r
@@ -951,8 +956,10 @@ fn bf_pow(x: &BigFloat, y: &BigFloat, format: BigFormat, js_quirks: bool) -> (Bi
     } else {
         pow_abs(&t, y, y_emin, precision, format)
     };
-    // As in libbf, even an overflow at infinite precision gets the sign
-    // (libbf returns +inf there).
+    // UPSTREAM BUG: libbf returns the overflow at infinite precision in
+    // `pow_int_exponent` without applying the sign, giving +inf for a negative
+    // base. The branch is unreachable (the crude bounds in `pow_abs` catch such
+    // overflows first), but the sign is applied here regardless.
     r.sign = Sign::from_negative(r_sign);
     (r, status)
 }
@@ -965,9 +972,12 @@ fn pow_abs(
     precision: u64,
     format: BigFormat,
 ) -> (BigFloat, Status) {
-    // Crude overflow and underflow tests from bounds of y*log(x). For y < 0
-    // libbf swaps the rounding directions of the products but not the bounds,
-    // so its tests are slightly off; these are the actual bounds.
+    // Crude overflow and underflow tests from bounds of y*log(x).
+    //
+    // UPSTREAM BUG: for y < 0 libbf swaps the rounding directions of the
+    // products but not the bounds, so its tests are slightly off (e.g. a
+    // result that should be the smallest subnormal is flushed to zero); these
+    // are the actual bounds.
     let log_lo = x.log(fmt_dir(64, Rounding::TowardNegative));
     let log_hi = x.log(fmt_dir(64, Rounding::TowardPositive));
     let (lo, hi) = if y.sign.is_negative() {

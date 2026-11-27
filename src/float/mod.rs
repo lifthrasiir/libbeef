@@ -1126,6 +1126,9 @@ impl BigFloat {
             precision: Precision::Infinite,
             ..BigFormat::INTERNAL
         };
+        // UPSTREAM BUG: libbf uses `(a->expn + 1) / 2` as is, which is below
+        // `BF_PREC_MIN` for `1 <= a < 4` and wraps to a huge precision (and
+        // `BF_ST_MEM_ERROR`) for non-integers below 2^-4.
         let prec = ((self.exp + 1) / 2).max(2) as u64;
         let root = self.sqrt(BigFormat {
             precision: Precision::Bits(prec),

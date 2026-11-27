@@ -1302,6 +1302,9 @@ impl BigDecimal {
     pub fn to_string_with(&self, options: ToStringOptions) -> Option<String> {
         let prec = options.precision;
         let fmt = options.style;
+        // UPSTREAM BUG: libbf does not support the fixed style without digits
+        // (it prints a meaningless string) or with infinite precision (it
+        // tries to output about 2^62 digits).
         if options.radix != 10
             || prec > BF_PREC_INF
             || (fmt == FormatStyle::Fixed && (prec == 0 || prec == BF_PREC_INF))
