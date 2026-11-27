@@ -32,9 +32,23 @@ pub(crate) const RAW_EXP_INF: RawExp = RawExp::MAX - 1;
 
 pub(crate) const RAW_EXP_NAN: RawExp = RawExp::MAX;
 
+/// libbf's `mp_sqrtrem`: the integer square root and remainder of a `2n`-limb
+/// integer whose top limb has one of its two top bits set. Returns the `n`
+/// limbs of the root and the remainder without high zero limbs.
 #[doc(hidden)]
 pub fn mp_sqrtrem(limbs: &[u64]) -> (Vec<u64>, Vec<u64>) {
-    mp_sqrtrem_karatsuba(limbs)
+    let n = limbs.len() / 2;
+    assert!(
+        n > 0 && limbs.len() == 2 * n && limbs[2 * n - 1] >= 1 << 62,
+        "mp_sqrtrem needs 2n normalized limbs"
+    );
+    let mut taba = alloc::vec![0_u64; 2 * n + 1];
+    taba[..2 * n].copy_from_slice(limbs);
+    let mut tabs = alloc::vec![0_u64; n];
+    mp::mp_sqrtrem_full(&mut tabs, &mut taba, n);
+    taba.truncate(n + 1);
+    trim_limbs(&mut taba);
+    (tabs, taba)
 }
 
 #[doc(hidden)]
@@ -2599,38 +2613,6 @@ pub(crate) fn div_rem_abs_limbs_owned(mut a: Vec<u64>, b: &[u64]) -> (Vec<u64>, 
     trim_limbs(&mut tabq);
     trim_limbs(&mut a);
     (tabq, a)
-}
-
-fn mp_sqrtrem_karatsuba(input: &[u64]) -> (Vec<u64>, Vec<u64>) {
-    let mut value: Vec<u64> = input.to_vec();
-    trim_limbs(&mut value);
-    if value.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let total = value.len();
-    if total <= 2 {
-        return sqrt_rem_abs_limbs(&value);
-    }
-
-    let n = total.div_ceil(2);
-    let mut a = alloc::vec![0_u64; 2 * n + 1];
-    let n1 = (2 * n).min(total);
-    a[2 * n - n1..2 * n].copy_from_slice(&value[total - n1..]);
-
-    if a[2 * n - 1] < (1_u64 << 62) {
-        return sqrt_rem_abs_limbs(input);
-    }
-
-    let mut tabs = alloc::vec![0_u64; n];
-    mp::mp_sqrtrem_full(&mut tabs, &mut a, n);
-    trim_limbs(&mut tabs);
-    let rh = a[n];
-    let mut rem = a[..n].to_vec();
-    if rh != 0 {
-        rem.push(rh);
-    }
-    trim_limbs(&mut rem);
-    (tabs, rem)
 }
 
 pub(crate) fn sqrt_rem_abs_limbs(n: &[u64]) -> (Vec<u64>, Vec<u64>) {
