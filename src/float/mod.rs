@@ -1,3 +1,4 @@
+mod cache;
 mod conv;
 mod mp;
 mod ntt;
@@ -63,6 +64,17 @@ pub fn mp_recip(limbs: &[u64]) -> Option<Vec<u64>> {
     let mut tabr = alloc::vec![0_u64; n + 1];
     mp::mp_recip_full(&mut tabr, &denominator, n);
     Some(tabr)
+}
+
+/// Frees the memory used by the cached constants (pi and log(2)) and the
+/// tables of the number-theoretic transform, which grow with the largest
+/// precision used so far. Corresponds to `bf_clear_cache` in libbf.
+///
+/// With the `std` feature the caches are per thread and only those of the
+/// calling thread are freed; otherwise they are global.
+pub fn clear_cache() {
+    transc::clear_const_cache();
+    ntt::fft_clear_cache();
 }
 
 /// Represents the sign of a floating-point number.

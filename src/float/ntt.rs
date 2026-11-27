@@ -726,30 +726,18 @@ fn fft_mul(
     result
 }
 
-#[cfg(feature = "std")]
+super::cache::cache_slot!(NTT_STATE: BFNTTState);
+
 fn with_ntt_state<F, R>(f: F) -> R
 where
     F: FnOnce(&mut BFNTTState) -> R,
 {
-    use std::cell::RefCell;
-    thread_local! {
-        static NTT_STATE: RefCell<Option<BFNTTState>> = const { RefCell::new(None) };
-    }
-    NTT_STATE.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        if borrow.is_none() {
-            *borrow = Some(BFNTTState::new());
-        }
-        f(borrow.as_mut().unwrap())
-    })
+    super::cache::with(&NTT_STATE, BFNTTState::new, f)
 }
 
-#[cfg(not(feature = "std"))]
-fn with_ntt_state<F, R>(f: F) -> R
-where
-    F: FnOnce(&mut BFNTTState) -> R,
-{
-    f(&mut BFNTTState::new())
+/// Drops the NTT tables (`fft_clear_cache` in libbf).
+pub(crate) fn fft_clear_cache() {
+    super::cache::clear(&NTT_STATE);
 }
 
 pub(crate) fn mp_mul(op1: &[u64], op1_size: usize, op2: &[u64], op2_size: usize) -> Vec<u64> {

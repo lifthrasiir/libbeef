@@ -51,7 +51,9 @@ pub mod parse;
 pub mod status;
 
 pub use decimal::{BigDecimal, Decimal};
-pub use float::{mp_recip, mp_sqrtrem, BigFloat, DivRemMode, Float, FpCategory, Integer, Sign};
+pub use float::{
+    clear_cache, mp_recip, mp_sqrtrem, BigFloat, DivRemMode, Float, FpCategory, Integer, Sign,
+};
 pub use format::{
     formats, mul_log2_radix, BigFormat, DecimalFormat, ExpBits, Format, NoRadixPointPrec,
     NoSubnormal, Precision, RadixPointPrec, Rounding, StaticFormat, StaticRadixPointPrecision,

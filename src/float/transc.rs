@@ -51,60 +51,25 @@ fn const_get(
     }
 }
 
-#[cfg(feature = "std")]
+super::cache::cache_slot!(LOG2_CACHE: ConstCache);
+super::cache::cache_slot!(PI_CACHE: ConstCache);
+
 fn const_log2_get(prec: u64, format: BigFormat) -> (BigFloat, Status) {
-    use std::cell::RefCell;
-    thread_local! {
-        static CACHE: RefCell<ConstCache> = const { RefCell::new(ConstCache::new()) };
-    }
-    CACHE.with(|c| {
-        const_get(
-            &mut c.borrow_mut(),
-            prec,
-            format,
-            false,
-            const_log2_internal,
-        )
+    super::cache::with(&LOG2_CACHE, ConstCache::new, |c| {
+        const_get(c, prec, format, false, const_log2_internal)
     })
 }
 
-#[cfg(not(feature = "std"))]
-fn const_log2_get(prec: u64, format: BigFormat) -> (BigFloat, Status) {
-    const_get(
-        &mut ConstCache::new(),
-        prec,
-        format,
-        false,
-        const_log2_internal,
-    )
-}
-
-#[cfg(feature = "std")]
 fn const_pi_get(prec: u64, format: BigFormat, negative: bool) -> (BigFloat, Status) {
-    use std::cell::RefCell;
-    thread_local! {
-        static CACHE: RefCell<ConstCache> = const { RefCell::new(ConstCache::new()) };
-    }
-    CACHE.with(|c| {
-        const_get(
-            &mut c.borrow_mut(),
-            prec,
-            format,
-            negative,
-            const_pi_internal,
-        )
+    super::cache::with(&PI_CACHE, ConstCache::new, |c| {
+        const_get(c, prec, format, negative, const_pi_internal)
     })
 }
 
-#[cfg(not(feature = "std"))]
-fn const_pi_get(prec: u64, format: BigFormat, negative: bool) -> (BigFloat, Status) {
-    const_get(
-        &mut ConstCache::new(),
-        prec,
-        format,
-        negative,
-        const_pi_internal,
-    )
+/// Drops the cached constants (`bf_const_free` in libbf).
+pub(crate) fn clear_const_cache() {
+    super::cache::clear(&LOG2_CACHE);
+    super::cache::clear(&PI_CACHE);
 }
 
 /// `bf_const_log2(T, prec, rnd)` with the default exponent range.
