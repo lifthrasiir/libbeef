@@ -50,6 +50,8 @@ pub mod parse;
 /// Arithmetic status flags (inexact, overflow, etc.).
 pub mod status;
 
+mod tunes;
+
 pub use decimal::{BigDecimal, Decimal};
 pub use float::{
     clear_cache, get_fft_size, isqrt, mp_recip, mp_sqrtrem, BigFloat, DivRemMode, Float,

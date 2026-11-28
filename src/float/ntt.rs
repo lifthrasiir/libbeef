@@ -3,37 +3,10 @@ use alloc::vec::Vec;
 
 use super::mp::mp_mul_karatsuba;
 use super::{ceil_log2, get_bits};
+use crate::tunes::use_fft;
 
 const LIMB_BITS: u32 = 64;
 const LIMB_LOG2_BITS: u32 = 6;
-
-/// Whether a product of `na` by `nb` limbs, `na >= nb`, uses the NTT rather
-/// than Karatsuba.
-///
-/// libbf uses the NTT from 100 limbs of the shorter operand, but it has no
-/// Karatsuba. Karatsuba is faster for balanced operands up to about 320
-/// limbs; the more unbalanced they are, the sooner the NTT wins, as its cost
-/// depends on `na + nb` only. Below 192 limbs, Karatsuba wins at any ratio
-/// since both costs are then linear in `na`. Measured on Apple M4.
-#[inline]
-pub(crate) fn use_fft(na: usize, nb: usize) -> bool {
-    debug_assert!(na >= nb);
-    if nb < FFT_MUL_MIN_THRESHOLD {
-        false
-    } else if nb >= FFT_MUL_THRESHOLD {
-        true
-    } else {
-        na * 16 >= nb * FFT_MUL_MIN_RATIO[(nb - FFT_MUL_MIN_THRESHOLD) / 32] as usize
-    }
-}
-
-/// The shorter operand length below which the NTT is never used.
-const FFT_MUL_MIN_THRESHOLD: usize = 192;
-/// The shorter operand length from which the NTT is always used.
-const FFT_MUL_THRESHOLD: usize = 320;
-/// The minimum `na / nb` for the NTT, in sixteenths, by 32 limbs of `nb`
-/// from [`FFT_MUL_MIN_THRESHOLD`].
-const FFT_MUL_MIN_RATIO: [u8; (FFT_MUL_THRESHOLD - FFT_MUL_MIN_THRESHOLD) / 32] = [40, 28, 22, 18];
 
 // libbf has two configurations of the NTT, chosen at compile time: a scalar
 // one, and one for `__AVX2__` (which needs FMA as well) with 50/51-bit moduli

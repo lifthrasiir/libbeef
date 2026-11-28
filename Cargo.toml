@@ -23,6 +23,10 @@ vs_num_bigint = ["dep:num-bigint"]
 vs_rug = ["dep:rug"]
 vs_malachite = ["dep:malachite-nz"]
 
+[lints.rust]
+# `--cfg libbeef_tune` reads the thresholds of `src/tunes.rs` from environment variables.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(libbeef_tune)"] }
+
 [dependencies]
 num-bigint = { version = "0.4", optional = true }
 rug = { version = "1", optional = true }

@@ -4,7 +4,7 @@ mod karatsuba;
 
 pub(crate) use karatsuba::{clear_cache as clear_karatsuba_cache, mp_mul_karatsuba};
 
-const UDIV1NORM_THRESHOLD: usize = 3;
+use crate::tunes::{udiv1norm_threshold, use_divnorm_large};
 
 fn mp_scan_nz(tab: &[u64], n: usize) -> bool {
     tab[..n].iter().any(|&x| x != 0)
@@ -160,7 +160,7 @@ pub(crate) fn udiv1norm(pr: &mut u64, a1: u64, a0: u64, d: u64, d_inv: u64) -> u
 }
 
 fn mp_div1norm(tabr: &mut [u64], taba: &[u64], n: usize, b: u64, mut r: u64) -> u64 {
-    if n >= UDIV1NORM_THRESHOLD {
+    if n >= udiv1norm_threshold() {
         let b_inv = udiv1norm_init(b);
         for i in (0..n).rev() {
             let mut new_r = 0_u64;
@@ -190,7 +190,7 @@ pub(crate) fn mp_divnorm(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[
         return;
     }
 
-    let b1_inv = if n >= UDIV1NORM_THRESHOLD {
+    let b1_inv = if n >= udiv1norm_threshold() {
         udiv1norm_init(b1)
     } else {
         0
@@ -248,28 +248,6 @@ pub(crate) fn mp_divnorm(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb: &[
             }
         }
         tabq[i] = q_val;
-    }
-}
-
-/// Whether a quotient of `nq` limbs by a divisor of `nb` limbs is computed
-/// with a Newton reciprocal ([`mp_divnorm_large`]) rather than by schoolbook
-/// division.
-///
-/// libbf does so from 50 limbs of both. The reciprocal and the two products
-/// cost about four multiplications of `min(nq, nb)` limbs, so it only pays
-/// once multiplication is that much faster than the schoolbook product: from
-/// about 560 limbs for balanced operands with Karatsuba (measured on Apple
-/// M4). With a shorter quotient, the divisor is truncated to it while the
-/// schoolbook cost stays `nq * nb`; with a longer one, the reciprocal is
-/// computed at the length of the quotient while the schoolbook cost only
-/// grows linearly with it.
-fn use_divnorm_large(nq: usize, nb: usize) -> bool {
-    if 2 * nb >= 3 * nq {
-        nq >= 128 && nb >= 384
-    } else if nb >= nq {
-        nq >= 560
-    } else {
-        nb >= 640
     }
 }
 

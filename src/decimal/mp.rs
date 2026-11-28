@@ -14,9 +14,6 @@ pub(crate) const LIMB_DIGITS: usize = 19;
 /// libbf's `BF_DEC_BASE`: `10^LIMB_DIGITS`.
 pub(crate) const BF_DEC_BASE: u64 = 10_000_000_000_000_000_000;
 
-/// libbf's `UDIV1NORM_THRESHOLD`.
-const UDIV1NORM_THRESHOLD: usize = 3;
-
 /// libbf's `mp_pow_dec`: `10^i` for `0 <= i <= LIMB_DIGITS`.
 pub(crate) const MP_POW_DEC: [u64; LIMB_DIGITS + 1] = [
     1,
@@ -279,7 +276,7 @@ pub(crate) fn mp_div1_dec(tab: &mut [u64], b: u64, mut r: u64) -> u64 {
         if r != 0 {
             r = 1;
         }
-    } else if na >= UDIV1NORM_THRESHOLD {
+    } else if na >= crate::tunes::udiv1norm_threshold() {
         let shift = b.leading_zeros();
         if shift == 0 {
             // Normalized case: b >= 2^63.

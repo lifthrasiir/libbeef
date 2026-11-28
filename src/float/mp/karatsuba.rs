@@ -8,9 +8,7 @@
 use alloc::vec::Vec;
 
 use super::mp_mul_basecase;
-
-/// The shorter operand length from which Karatsuba is used.
-pub(crate) const KARATSUBA_THRESHOLD: usize = 16;
+use crate::tunes;
 
 super::super::cache::cache_slot!(SCRATCH: Vec<u64>);
 
@@ -25,7 +23,7 @@ pub(crate) fn clear_cache() {
 pub(crate) fn mp_mul_karatsuba(r: &mut [u64], a: &[u64], b: &[u64]) {
     debug_assert!(a.len() >= b.len() && !b.is_empty());
     debug_assert_eq!(r.len(), a.len() + b.len());
-    if b.len() < KARATSUBA_THRESHOLD {
+    if b.len() < tunes::karatsuba_threshold() {
         mp_mul_basecase(r, a, b);
     } else {
         mul_with_scratch(r, a, b);
@@ -39,7 +37,7 @@ fn mul_with_scratch(r: &mut [u64], a: &[u64], b: &[u64]) {
         if scratch.len() < len {
             scratch.resize(len, 0);
         }
-        mul::<KARATSUBA_THRESHOLD>(r, a, b, &mut scratch[..len]);
+        mul(tunes::karatsuba_threshold(), r, a, b, &mut scratch[..len]);
     });
 }
 
@@ -53,16 +51,16 @@ fn scratch_len(nb: usize) -> usize {
     15 * nb + 8 * (usize::BITS - nb.leading_zeros()) as usize + 8
 }
 
-/// `r` = `a` * `b` for `a.len() >= b.len() >= 1`, with Karatsuba from `KT`
+/// `r` = `a` * `b` for `a.len() >= b.len() >= 1`, with Karatsuba from `kt`
 /// limbs on.
-fn mul<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+fn mul(kt: usize, r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     let (na, nb) = (a.len(), b.len());
-    if nb < KT {
+    if nb < kt {
         mp_mul_basecase(r, a, b);
     } else if nb > na.div_ceil(2) {
-        karatsuba::<KT>(r, a, b, scratch);
+        karatsuba(kt, r, a, b, scratch);
     } else {
-        mul_blocks::<KT>(r, a, b, scratch);
+        mul_blocks(kt, r, a, b, scratch);
     }
 }
 
@@ -70,7 +68,7 @@ fn mul<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]
 /// `h = ceil(a.len() / 2)` limbs:
 ///
 /// `a * b = a0*b0 + (a0*b0 + a1*b1 - (a0 - a1)*(b0 - b1)) B^h + a1*b1 B^2h`.
-fn karatsuba<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+fn karatsuba(kt: usize, r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     let (na, nb) = (a.len(), b.len());
     let n = na + nb;
     let h = na.div_ceil(2);
@@ -86,15 +84,15 @@ fn karatsuba<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut
     let b_neg = if square { a_neg } else { abs_diff(db, b0, b1) };
     {
         let (r0, r2) = r.split_at_mut(2 * h);
-        mul::<KT>(r0, a0, b0, scratch);
+        mul(kt, r0, a0, b0, scratch);
         // a1.len() >= b1.len() as nb <= na.
-        mul::<KT>(r2, a1, b1, scratch);
+        mul(kt, r2, a1, b1, scratch);
     }
     zm[2 * h] = 0;
     if square {
-        mul::<KT>(&mut zm[..2 * h], da, da, scratch);
+        mul(kt, &mut zm[..2 * h], da, da, scratch);
     } else {
-        mul::<KT>(&mut zm[..2 * h], da, db, scratch);
+        mul(kt, &mut zm[..2 * h], da, db, scratch);
     }
     // zm = a0*b0 + a1*b1 - (a0 - a1)*(b0 - b1), which is non-negative and
     // fits in 2h+1 limbs; computed modulo B^(2h+1).
@@ -112,10 +110,10 @@ fn karatsuba<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut
 /// `a * b` for `a.len() >= 2 * b.len() - 1`, cutting `a` into blocks of
 /// `b.len()` limbs, the last of which is shorter than `2 * b.len() - 1`
 /// limbs so that it goes to Karatsuba (or comes before `b` if shorter).
-fn mul_blocks<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
+fn mul_blocks(kt: usize, r: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
     let (na, nb) = (a.len(), b.len());
     let (tmp, scratch) = scratch.split_at_mut(3 * nb - 2);
-    mul::<KT>(&mut r[..2 * nb], &a[..nb], b, scratch);
+    mul(kt, &mut r[..2 * nb], &a[..nb], b, scratch);
     let mut off = nb;
     while off < na {
         let rem = na - off;
@@ -123,9 +121,9 @@ fn mul_blocks<const KT: usize>(r: &mut [u64], a: &[u64], b: &[u64], scratch: &mu
         let t = &mut tmp[..len + nb];
         let block = &a[off..off + len];
         if len >= nb {
-            mul::<KT>(t, block, b, scratch);
+            mul(kt, t, block, b, scratch);
         } else {
-            mul::<KT>(t, b, block, scratch);
+            mul(kt, t, b, block, scratch);
         }
         // r[off..off + nb] holds the top of the previous block, and
         // r[off + nb..off + nb + len] is not written yet.
@@ -249,50 +247,50 @@ mod tests {
         }
     }
 
-    fn check<const KT: usize>(a: &[u64], b: &[u64]) {
+    fn check(kt: usize, a: &[u64], b: &[u64]) {
         let mut expected = vec![0; a.len() + b.len()];
         mp_mul_basecase(&mut expected, a, b);
         let mut actual = vec![u64::MAX; a.len() + b.len()];
         let mut scratch = vec![u64::MAX; scratch_len(b.len())];
-        mul::<KT>(&mut actual, a, b, &mut scratch);
+        mul(kt, &mut actual, a, b, &mut scratch);
         assert_eq!(
             actual,
             expected,
-            "{} x {} limbs, KT = {KT}",
+            "{} x {} limbs, kt = {kt}",
             a.len(),
             b.len()
         );
     }
 
-    fn check_shapes<const KT: usize>(max: usize) {
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ KT as u64);
+    fn check_shapes(kt: usize, max: usize) {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ kt as u64);
         for nb in 1..=max {
             for na in nb..=3 * max {
                 let a = rng.limbs(na);
                 let b = rng.limbs(nb);
-                check::<KT>(&a, &b);
+                check(kt, &a, &b);
             }
             let a = rng.limbs(nb);
-            check::<KT>(&a, &a);
+            check(kt, &a, &a);
         }
     }
 
     #[test]
     fn all_shapes_with_small_thresholds() {
-        check_shapes::<2>(40);
-        check_shapes::<3>(40);
-        check_shapes::<5>(30);
+        check_shapes(2, 40);
+        check_shapes(3, 40);
+        check_shapes(5, 30);
     }
 
     #[test]
     fn large_shapes() {
         let mut rng = Rng(12345);
         for _ in 0..300 {
-            let nb = KARATSUBA_THRESHOLD + (rng.next() % 600) as usize;
+            let nb = tunes::karatsuba_threshold() + (rng.next() % 600) as usize;
             let na = nb + (rng.next() % (4 * nb as u64)) as usize;
             let a = rng.limbs(na);
             let b = rng.limbs(nb);
-            check::<KARATSUBA_THRESHOLD>(&a, &b);
+            check(tunes::karatsuba_threshold(), &a, &b);
         }
     }
 
@@ -307,9 +305,9 @@ mod tests {
             ] {
                 let a = vec![x; n];
                 let b = vec![y; n];
-                check::<4>(&a, &b);
-                check::<4>(&a, &b[..n / 2 + 1]);
-                check::<4>(&a, &a);
+                check(4, &a, &b);
+                check(4, &a, &b[..n / 2 + 1]);
+                check(4, &a, &a);
             }
         }
     }

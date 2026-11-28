@@ -2244,7 +2244,7 @@ fn bf_mul_into(r: &mut BigFloat, a: MulArg, b: Option<MulArg>, format: BigFormat
     }
     let sign = a_ref.sign * b_ref.sign;
     let (na, nb) = (a_ref.limbs.len(), b_ref.limbs.len());
-    if !ntt::use_fft(na.max(nb), na.min(nb)) {
+    if !crate::tunes::use_fft(na.max(nb), na.min(nb)) {
         // No FFT, so nothing to free early: an owned operand is dropped after.
         bf_mul_direct_into(r, a_ref, b_ref, sign, format)
     } else {

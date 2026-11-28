@@ -31,6 +31,8 @@ The NTT has two compile-time configurations, as libbf: scalar (default) and the 
 RUSTFLAGS="-C target-feature=+avx2,+fma" CARGO_TARGET_DIR=<scratch dir> cargo test
 ```
 
+The thresholds between algorithms (schoolbook/Karatsuba/NTT multiplication, schoolbook/Newton division) live in `src/tunes.rs`, one set per NTT configuration, each noting the machine it was measured on. Building with `RUSTFLAGS="--cfg libbeef_tune"` lets each be overridden by an environment variable (`LIBBEEF_KARATSUBA_THRESHOLD=24`, `LIBBEEF_FFT_MUL_MIN_RATIO=26,18,18,18`, …) for re-tuning.
+
 No linter or formatter config is checked in; use `cargo fmt` and `cargo clippy` as usual.
 
 ### bftest in detail
@@ -88,6 +90,7 @@ Values do not carry their own precision — this mirrors libbf's design. Each op
 | `src/float/transc.rs` | Transcendental functions (exp, log, pow, trig) |
 | `src/decimal/mod.rs` | `BigDecimal`, `Decimal<F>` — port of libbf's `bfdec_*` (~2k lines) |
 | `src/decimal/mp.rs` | Base-10^19 limb kernels (`mp_*_dec`) |
+| `src/tunes.rs` | Per-target algorithm thresholds, overridable with `--cfg libbeef_tune` |
 | `src/format.rs` | `BigFormat`, `StaticFormat`, `Precision`, `Rounding`, `ExpBits` |
 | `src/parse.rs` | `ParseOptions`, `ParseFloatError` |
 | `src/status.rs` | `Status` flags (inexact, overflow, underflow, etc.) |
