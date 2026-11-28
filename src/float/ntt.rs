@@ -1,12 +1,39 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::mp::mp_mul_basecase;
+use super::mp::mp_mul_karatsuba;
 use super::{ceil_log2, get_bits};
 
 const LIMB_BITS: u32 = 64;
 const LIMB_LOG2_BITS: u32 = 6;
-pub(crate) const FFT_MUL_THRESHOLD: usize = 100;
+
+/// Whether a product of `na` by `nb` limbs, `na >= nb`, uses the NTT rather
+/// than Karatsuba.
+///
+/// libbf uses the NTT from 100 limbs of the shorter operand, but it has no
+/// Karatsuba. Karatsuba is faster for balanced operands up to about 320
+/// limbs; the more unbalanced they are, the sooner the NTT wins, as its cost
+/// depends on `na + nb` only. Below 192 limbs, Karatsuba wins at any ratio
+/// since both costs are then linear in `na`. Measured on Apple M4.
+#[inline]
+pub(crate) fn use_fft(na: usize, nb: usize) -> bool {
+    debug_assert!(na >= nb);
+    if nb < FFT_MUL_MIN_THRESHOLD {
+        false
+    } else if nb >= FFT_MUL_THRESHOLD {
+        true
+    } else {
+        na * 16 >= nb * FFT_MUL_MIN_RATIO[(nb - FFT_MUL_MIN_THRESHOLD) / 32] as usize
+    }
+}
+
+/// The shorter operand length below which the NTT is never used.
+const FFT_MUL_MIN_THRESHOLD: usize = 192;
+/// The shorter operand length from which the NTT is always used.
+const FFT_MUL_THRESHOLD: usize = 320;
+/// The minimum `na / nb` for the NTT, in sixteenths, by 32 limbs of `nb`
+/// from [`FFT_MUL_MIN_THRESHOLD`].
+const FFT_MUL_MIN_RATIO: [u8; (FFT_MUL_THRESHOLD - FFT_MUL_MIN_THRESHOLD) / 32] = [40, 28, 22, 18];
 
 // libbf has two configurations of the NTT, chosen at compile time: a scalar
 // one, and one for `__AVX2__` (which needs FMA as well) with 50/51-bit moduli
@@ -509,10 +536,15 @@ pub(crate) fn fft_clear_cache() {
 /// `op1.len() + op2.len()` limbs.
 pub(crate) fn mp_mul(result: &mut [u64], op1: &[u64], op2: &[u64]) {
     assert_eq!(result.len(), op1.len() + op2.len());
-    if op1.len().min(op2.len()) >= FFT_MUL_THRESHOLD {
-        with_ntt_state(|s| fft_mul(s, result, op1, op2));
+    let (a, b) = if op1.len() >= op2.len() {
+        (op1, op2)
     } else {
-        mp_mul_basecase(result, op1, op2);
+        (op2, op1)
+    };
+    if use_fft(a.len(), b.len()) {
+        with_ntt_state(|s| fft_mul(s, result, a, b));
+    } else {
+        mp_mul_karatsuba(result, a, b);
     }
 }
 
@@ -523,7 +555,7 @@ pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: MulOperand, b: Option<MulOpera
     let b_len = b.as_ref().map_or(a_len, |b| b.tab().len());
     debug_assert!(a_len >= b_len && b_len > 0);
     let len = a_len + b_len;
-    if b_len >= FFT_MUL_THRESHOLD {
+    if use_fft(a_len, b_len) {
         // As `fft_mul` without flags: free the result first and allocate it
         // once the transforms are done.
         *out = Vec::new();
@@ -541,18 +573,18 @@ pub(crate) fn bf_mul_limbs(out: &mut Vec<u64>, a: MulOperand, b: Option<MulOpera
 /// [`bf_mul_limbs`] for borrowed operands.
 #[inline]
 pub(crate) fn bf_mul_limbs_ref(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
-    if b.len() >= FFT_MUL_THRESHOLD {
+    if use_fft(a.len(), b.len()) {
         bf_mul_limbs(out, MulOperand::Borrowed(a), Some(MulOperand::Borrowed(b)));
     } else {
         mul_basecase_into(out, a, b);
     }
 }
 
-/// The quadratic product of `bf_mul`: `out` = `a` * `b` with
+/// The product of `bf_mul` below the NTT: `out` = `a` * `b` with
 /// `a.len() >= b.len()`, resizing `out` to `a.len() + b.len()` limbs.
 pub(crate) fn mul_basecase_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     debug_assert!(a.len() >= b.len() && !b.is_empty());
     out.clear();
     out.resize(a.len() + b.len(), 0);
-    mp_mul_basecase(out, a, b);
+    mp_mul_karatsuba(out, a, b);
 }

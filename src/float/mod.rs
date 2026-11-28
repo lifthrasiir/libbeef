@@ -75,6 +75,7 @@ pub fn mp_recip(limbs: &[u64]) -> Option<Vec<u64>> {
 pub fn clear_cache() {
     transc::clear_const_cache();
     ntt::fft_clear_cache();
+    mp::clear_karatsuba_cache();
 }
 
 /// Returns the integer square root `floor(sqrt(a))`. Corresponds to
@@ -2242,8 +2243,8 @@ fn bf_mul_into(r: &mut BigFloat, a: MulArg, b: Option<MulArg>, format: BigFormat
         return status;
     }
     let sign = a_ref.sign * b_ref.sign;
-    let shorter = a_ref.limbs.len().min(b_ref.limbs.len());
-    if shorter < ntt::FFT_MUL_THRESHOLD {
+    let (na, nb) = (a_ref.limbs.len(), b_ref.limbs.len());
+    if !ntt::use_fft(na.max(nb), na.min(nb)) {
         // No FFT, so nothing to free early: an owned operand is dropped after.
         bf_mul_direct_into(r, a_ref, b_ref, sign, format)
     } else {

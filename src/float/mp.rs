@@ -1,5 +1,9 @@
 use alloc::vec;
 
+mod karatsuba;
+
+pub(crate) use karatsuba::{clear_cache as clear_karatsuba_cache, mp_mul_karatsuba};
+
 const UDIV1NORM_THRESHOLD: usize = 3;
 const DIVNORM_LARGE_THRESHOLD: usize = 50;
 
