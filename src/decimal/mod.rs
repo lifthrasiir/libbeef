@@ -587,8 +587,24 @@ impl BigDecimal {
 
         // Make a positive number.
         let a1 = bf.abs();
-        let (r1, e) = bf_convert_to_radix(&a1, 10, prec, format.rounding, false, 0);
-        // 0 <= r1 < 10^prec
+        // UPSTREAM BUG: libbf rounds the magnitude in the given mode.
+        let rounding = format.rounding.negated_if(bf.sign().is_negative());
+        let (mut r1, mut e) = bf_convert_to_radix(&a1, 10, prec, rounding, false, 0);
+        let (e_min, _) = exp_range_from_format(&format);
+        if e < e_min && format.subnormal && !format.radix_point_precision {
+            // UPSTREAM BUG: libbf rounds the `prec` digits again to the
+            // subnormal precision below ("XXX: double rounding for subnormal
+            // result"). Round once, to the digits above 10^(e_min - prec).
+            // A result that rounds up to the normal range does so at `prec`
+            // digits as well, so `e` is final otherwise.
+            (r1, e) = bf_convert_to_radix(&a1, 10, prec, rounding, true, e_min);
+        }
+        // UPSTREAM BUG: libbf never reports an inexact conversion.
+        let inexact = !is_integer_times_pow10(&a1, prec as i64 - e);
+        if r1.is_zero() {
+            return (Self::zero(bf.sign()), Status::INEXACT | Status::UNDERFLOW);
+        }
+        // 0 < r1 < 10^prec
         let l = (prec + LIMB_DIGITS as u64) / LIMB_DIGITS as u64;
         let pad = l as i64 * LD - prec as i64;
         let mut r = Self {
@@ -596,9 +612,14 @@ impl BigDecimal {
             exp: e + pad,
             limbs: bf_integer_to_radix(&r1, l, BF_DEC_BASE),
         };
-        // No rounding is necessary except for a subnormal result. XXX: double
-        // rounding for a subnormal result.
-        let status = r.normalize_and_round_prec(prec, format);
+        // No rounding is necessary, except for the radix point precision.
+        let mut status = r.normalize_and_round_prec(prec, format);
+        if inexact {
+            status |= Status::INEXACT;
+            if r.is_zero() || (r.is_finite() && r.exp < e_min) {
+                status |= Status::UNDERFLOW;
+            }
+        }
         (r, status)
     }
 
@@ -1448,6 +1469,29 @@ fn exact_decimal_digits(bf: &BigFloat) -> u64 {
         k_bits.saturating_add((k_bits - exp).saturating_mul(3))
     };
     mul_log2_radix(bits, 10, true, true).expect("exponent in range") as u64 + 1
+}
+
+/// Whether `a * 10^k` is an integer, for a finite, positive and non-zero `a`.
+fn is_integer_times_pow10(a: &BigFloat, k: i64) -> bool {
+    // a = m * 2^s with m an odd integer of m_bits bits.
+    let limbs = a.limbs();
+    let tz = limbs.iter().position(|&l| l != 0).unwrap_or(0);
+    let m_bits = (limbs.len() * 64) as i64 - (tz as i64 * 64 + limbs[tz].trailing_zeros() as i64);
+    let s = i128::from(a.raw_exp()) - i128::from(m_bits);
+    if k >= 0 {
+        // a * 10^k = m * 5^k * 2^(s + k), with m * 5^k odd.
+        return s + i128::from(k) >= 0;
+    }
+    // a / 10^j = m / 5^j * 2^(s - j) needs 5^j | m, so 5^j <= m < 2^m_bits,
+    // which fails when 5^j > 4^j >= 2^m_bits.
+    let j = k.unsigned_abs();
+    if s < i128::from(j) || j >= (m_bits as u64).div_ceil(2) {
+        return false;
+    }
+    let m = BigFloat::from_raw(Sign::Positive, m_bits, limbs.to_vec());
+    let pow5 = crate::float::conv::bf_pow_ui_ui(5, j, BF_PREC_INF, Rounding::TowardZero).0;
+    m.rem(&pow5, BigFormat::INTERNAL, DivRemMode::TowardZero)
+        .is_zero()
 }
 
 /// libbf's `output_digits` for decimal numbers: `n_digits >= 1` digits of
