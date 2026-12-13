@@ -58,7 +58,7 @@ fn digit_char(v: u8) -> u8 {
     }
 }
 
-fn bf_pow_ui_ui(a: u64, b: u64, prec: u64, rounding: Rounding) -> (BigFloat, Status) {
+pub(crate) fn bf_pow_ui_ui(a: u64, b: u64, prec: u64, rounding: Rounding) -> (BigFloat, Status) {
     if a == 10 && b <= 19 {
         static POW10: [u64; 20] = [
             1,
@@ -1164,6 +1164,8 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
             }
         } else {
             let abs = a.abs();
+            // UPSTREAM BUG: libbf rounds the magnitude in the given mode.
+            let rounding = rounding.negated_if(a.sign().is_negative());
             // One more digit for the rounding.
             let n = 1 + mul_log2_radix(abs_exp_or_zero(&abs), radix, true, true).unwrap_or(0);
             let n_digits = n + prec as i64;
@@ -1220,6 +1222,8 @@ fn bf_ftoa_internal(a: &BigFloat, options: &ToStringOptions) -> Option<String> {
         a1 = r;
     } else {
         let abs = a.abs();
+        // UPSTREAM BUG: libbf rounds the magnitude in the given mode.
+        let rounding = rounding.negated_if(a.sign().is_negative());
         let mut nd;
         if fmt == FormatStyle::Fixed {
             nd = prec as i64;

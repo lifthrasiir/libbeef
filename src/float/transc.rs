@@ -927,13 +927,7 @@ fn bf_pow(x: &BigFloat, y: &BigFloat, format: BigFormat, js_quirks: bool) -> (Bi
         }
         let y_is_odd = y_emin == 0;
         // Change the directed rounding mode if the sign of the result is changed.
-        if y_is_odd {
-            format.rounding = match format.rounding {
-                Rounding::TowardNegative => Rounding::TowardPositive,
-                Rounding::TowardPositive => Rounding::TowardNegative,
-                other => other,
-            };
-        }
+        format.rounding = format.rounding.negated_if(y_is_odd);
         y_is_odd
     } else {
         false

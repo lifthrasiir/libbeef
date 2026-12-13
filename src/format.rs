@@ -217,6 +217,18 @@ pub enum Rounding {
     Faithful,
 }
 
+impl Rounding {
+    /// The mode that rounds `-x` as `self` rounds `x` if `negate`, otherwise
+    /// `self`: the two modes toward an infinity are swapped.
+    pub(crate) fn negated_if(self, negate: bool) -> Self {
+        match self {
+            Rounding::TowardNegative if negate => Rounding::TowardPositive,
+            Rounding::TowardPositive if negate => Rounding::TowardNegative,
+            other => other,
+        }
+    }
+}
+
 const INV_LOG2_RADIX: [[u32; 3]; 35] = [
     [0x80000000, 0x00000000, 0x00000000],
     [0x50c24e60, 0xd4d4f4a7, 0x021f57bc],
