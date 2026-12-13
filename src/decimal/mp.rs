@@ -356,7 +356,9 @@ pub(crate) fn mp_div_dec(tabq: &mut [u64], taba: &mut [u64], na: usize, tabb1: &
     while i >= 0 {
         let iu = i as usize;
         let mut q = if taba[iu + nb] >= tabb[nb - 1] {
-            // XXX: check if it is really possible
+            // libbf: "XXX: check if it is really possible". It is, with equal
+            // top limbs (see `div_dec_with_equal_top_limbs`); the remainder
+            // is below `tabb * base`, so its top limb is not larger.
             base - 1
         } else {
             let t = u128::from(taba[iu + nb]) * u128::from(base) + u128::from(taba[iu + nb - 1]);
@@ -537,6 +539,25 @@ mod tests {
             assert_eq!(u128::from(q), a / u128::from(BF_DEC_BASE));
             assert_eq!(u128::from(r), a % u128::from(BF_DEC_BASE));
         }
+    }
+
+    #[test]
+    fn div_dec_with_equal_top_limbs() {
+        // b * base - 1 by b: after the first quotient limb (0), the top limb
+        // of the remainder equals that of b, and the quotient limb is base - 1.
+        let b = [1, BF_DEC_BASE / 10 * 9];
+        let mut a = [BF_DEC_BASE - 1, 0, b[1]];
+        let mut q = [0; 2];
+        mp_div_dec(&mut q, &mut a, 3, &b);
+        assert_eq!(q, [BF_DEC_BASE - 1, 0]);
+        assert_eq!(a[..2], [0, b[1]]);
+        // The same with a divisor that needs normalization.
+        let b = [1, BF_DEC_BASE / 10];
+        let mut a = [BF_DEC_BASE - 1, 0, b[1], 0];
+        let mut q = [0; 2];
+        mp_div_dec(&mut q, &mut a, 3, &b);
+        assert_eq!(q, [BF_DEC_BASE - 1, 0]);
+        assert_eq!(a[..2], [0, b[1]]);
     }
 
     #[test]
