@@ -5,7 +5,7 @@
 //! NaN with `INVALID_OP` otherwise. Exact results still go through the usual
 //! rounding of the format, i.e. its exponent range.
 use libbeef::format::{ExpBits, Precision};
-use libbeef::{BigFloat, BigFormat, Rounding, Sign, Status};
+use libbeef::{BigDecimal, BigFloat, BigFormat, Rounding, Sign, Status};
 
 const INF: BigFormat = BigFormat {
     precision: Precision::Infinite,
@@ -108,4 +108,45 @@ fn normal_result_at_infinite_precision_with_subnormals() {
     let (r, st) = f(3.0).mul_status(&f(0.5), fmt);
     assert!(st.is_empty());
     assert_eq!(r.to_f64(Rounding::NearestEven), 1.5);
+}
+
+#[test]
+fn exact_decimal_division_with_many_digits() {
+    let d = |s: &str| BigDecimal::parse_decimal(s).unwrap();
+    // 1 / 2^60 has 60 fractional digits, more than libbf's dividend of
+    // nb + 1 = 2 limbs gives.
+    let two60 = d("1152921504606846976");
+    let (q, st) = d("1").div_status(&two60, INF);
+    assert!(st.is_empty());
+    assert_eq!(
+        q.to_decimal_string().unwrap(),
+        "0.000000000000000000867361737988403547205962240695953369140625"
+    );
+    let (back, st) = q.mul_status(&two60, INF);
+    assert!(st.is_empty());
+    assert_eq!(back.to_decimal_string().unwrap(), "1");
+    // A long dividend: (10^40 + 1) / 2^60.
+    let a = d("10000000000000000000000000000000000000001");
+    let (q, st) = a.div_status(&two60, INF);
+    assert!(st.is_empty());
+    assert_eq!(
+        q.mul_status(&two60, INF).0.cmp_full(&a),
+        core::cmp::Ordering::Equal
+    );
+    // 5^100 / 2^332: the divisor (6 limbs) has a 2-adic valuation of 332.
+    let five100 = BigDecimal::from_i64(5).pow_u64(100);
+    let two332 = BigDecimal::from_i64(2).pow_u64(332);
+    let (q, st) = five100.div_status(&two332, INF);
+    assert!(st.is_empty());
+    assert_eq!(
+        q.mul_status(&two332, INF).0.cmp_full(&five100),
+        core::cmp::Ordering::Equal
+    );
+    // Still inexact: 1 / 3, 1 / (3 * 2^60).
+    let (q, st) = d("1").div_status(&d("3"), INF);
+    assert!(q.is_nan());
+    assert_eq!(st, Status::INVALID_OP);
+    let (q, st) = d("1").div_status(&d("3458764513820540928"), INF);
+    assert!(q.is_nan());
+    assert_eq!(st, Status::INVALID_OP);
 }

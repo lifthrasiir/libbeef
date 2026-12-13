@@ -1810,11 +1810,18 @@ fn div_internal(
     let nb = b.limbs.len();
     let precl = if prec == BF_PREC_INF {
         // Infinite precision: return BF_ST_INVALID_OP if not an exact result.
-        // XXX: check
-        nb + 1
+        // The dividend is scaled by BASE^(n + nb - a.limbs.len()). With B the
+        // divisor's limbs, A * BASE^d / B is an integer for an exact quotient
+        // once 10^(19 * d) is a multiple of B / gcd(A, B) = 2^x * 5^y, and
+        // x, y < 64 * nb as B < 2^(64 * nb).
+        // UPSTREAM BUG: libbf has `nb + 1` limbs here ("XXX: check"), so that
+        // d can be as small as nb, and misses exact quotients such as 1 / 2^60.
+        let d = (64 * nb).div_ceil(LIMB_DIGITS);
+        a.limbs.len() + d.saturating_sub(nb)
     } else if format.radix_point_precision {
-        // Number of digits after the decimal point.
-        // XXX: check (2 extra digits for rounding + 2 digits)
+        // Number of digits after the decimal point. The quotient is below
+        // 10^(a.exp - b.exp + 1), so this gives `prec` digits after the
+        // decimal point and at least 3 more for the rounding.
         let digits = (a.exp - b.exp).max(0) as u64 + 2 + prec + 2;
         digits.div_ceil(LIMB_DIGITS as u64) as usize
     } else {
